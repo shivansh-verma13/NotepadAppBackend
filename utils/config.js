@@ -31,7 +31,7 @@ export function readConfig(env = process.env) {
     throw new Error("NOTES_REGISTRATION_PAUSED must be true or false");
   }
   return {
-    origins, port, mongoUrl: env.MONGODB_URL, cookieSecret: env.COOKIE_SECRET, proxySecret,
+    production, origins, port, mongoUrl: env.MONGODB_URL, cookieSecret: env.COOKIE_SECRET, proxySecret,
     registrationPaused: registrationPaused === "true",
     cookieOptions: { httpOnly: true, signed: true, path: "/", secure: production, sameSite },
   };

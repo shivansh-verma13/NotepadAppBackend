@@ -1,9 +1,11 @@
 import { performance } from 'node:perf_hooks';
 
+export const RESEARCH_PREVIEW_LIFETIME_MS = 120000;
+
 const limits = Object.freeze({
   question: 500, excerpts: 5, excerpt: 1000, excerptTotal: 4000,
   notes: 200, note: 20000, response: 32000, items: 5, claim: 500, citations: 3,
-  previewLifetimeMs: 120000, timeoutMs: 5000,
+  timeoutMs: 5000,
 });
 const idPattern = /^[a-f0-9]{24}$/i;
 const fixtureDestination = 'Local synthetic fixture';
@@ -187,7 +189,7 @@ export function createResearchService({
         await step(() => readOwnedNotes(owner, { signal: readSignal })));
       const original = await readPreview(context);
       const canonical = JSON.stringify(original);
-      const expires = performance.now() + limits.previewLifetimeMs;
+      const expires = performance.now() + RESEARCH_PREVIEW_LIFETIME_MS;
       let confirmed = false;
 
       const confirm = async (currentOwner, { explicitConsent, signal: confirmSignal } = {}) => {
@@ -228,5 +230,5 @@ export function createResearchService({
     });
   }
 
-  return { preview };
+  return { available: enabled, preview };
 }
