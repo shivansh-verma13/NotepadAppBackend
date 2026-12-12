@@ -79,6 +79,23 @@ export function extractMatches(raw, { question, excerpts }) {
   return JSON.stringify({ items });
 }
 
+// Resolve the configured username once, then enforce the immutable signed user ID.
+export async function loadCloudflareResearch(env = process.env, users = UserModel) {
+  if (env.NOTES_AI_ENABLED !== "true") return undefined;
+  if (env.NOTES_AI_OWNER_ID) return createCloudflareResearch(env, { users });
+
+  const username = env.NOTES_AI_OWNER_USERNAME?.trim();
+  if (!username || username.length > 100) return undefined;
+  let matches;
+  try {
+    matches = await users.find({ username }, { _id: 1 }).limit(2).maxTimeMS(3000).lean();
+  } catch {
+    return undefined;
+  }
+  if (matches.length !== 1) return undefined;
+  return createCloudflareResearch({ ...env, NOTES_AI_OWNER_ID: String(matches[0]._id) }, { users });
+}
+
 export function createCloudflareResearch(env = process.env, {
   fetchRequest = fetch, now = Date.now, users = UserModel,
 } = {}) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createCloudflareResearch, extractMatches } from "../controllers/cloudflare-research.js";
+import { createCloudflareResearch, extractMatches, loadCloudflareResearch } from "../controllers/cloudflare-research.js";
 import { createResearchService } from "../controllers/research-service.js";
 
 const ownerId = "111111111111111111111111";
@@ -85,4 +85,23 @@ test("the pilot stops concurrent and excess requests until the free allowance re
   assert.equal(reserve(), undefined);
   now += 86_400_000;
   assert.equal(typeof reserve(), "function");
+});
+
+test("owner username resolves only a single account and fails closed on errors", async () => {
+  const settings = { ...env, NOTES_AI_OWNER_ID: undefined, NOTES_AI_OWNER_USERNAME: "pilot-user" };
+  const modelWithResults = rows => ({
+    find(filter, projection) {
+      assert.deepEqual(filter, { username: "pilot-user" });
+      assert.deepEqual(projection, { _id: 1 });
+      return { limit: amount => {
+        assert.equal(amount, 2);
+        return { maxTimeMS: () => ({ lean: async () => rows }) };
+      } };
+    },
+  });
+  const config = await loadCloudflareResearch(settings, modelWithResults([{ _id: ownerId }]));
+  assert.equal(config.ownerId, ownerId);
+  assert.equal(await loadCloudflareResearch(settings, modelWithResults([])), undefined);
+  assert.equal(await loadCloudflareResearch(settings, modelWithResults([{ _id: ownerId }, { _id: noteId }])), undefined);
+  assert.equal(await loadCloudflareResearch(settings, { find: () => { throw new Error("database unavailable"); } }), undefined);
 });
