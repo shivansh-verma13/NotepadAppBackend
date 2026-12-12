@@ -105,3 +105,15 @@ test("owner username resolves only a single account and fails closed on errors",
   assert.equal(await loadCloudflareResearch(settings, modelWithResults([{ _id: ownerId }, { _id: noteId }])), undefined);
   assert.equal(await loadCloudflareResearch(settings, { find: () => { throw new Error("database unavailable"); } }), undefined);
 });
+
+test("a ticket desk location does not answer a price question", () => {
+  const question = "What does the museum ticket cost?";
+  for (const [quote, expected] of [
+    ["The museum ticket is sold at the desk.", 0],
+    ["The museum ticket costs ₹150.", 1],
+    ["The museum ticket is free.", 1],
+  ]) {
+    const excerpt = { alias: "source-1", quote };
+    assert.equal(JSON.parse(extractMatches({ matches: [excerpt] }, { question, excerpts: [excerpt] })).items.length, expected);
+  }
+});

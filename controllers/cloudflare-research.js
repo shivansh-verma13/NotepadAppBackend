@@ -25,7 +25,11 @@ const questionWords = new Set("about are can could did does for from had has hav
 const words = value => (value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
   .filter(word => word.length > 2 && !questionWords.has(word));
 
+const asksPrice = /^(?:how much\b.*\b(?:cost|price|pay)\b|what\b.*\b(?:cost|price)\b)/iu;
+const hasPrice = /(?:\p{Sc}\s*\d|\b\d+(?:[.,]\d+)?\s*(?:rupees?|dollars?|euros?|pounds?|cents?|coins?)\b|\b(?:free|no charge)\b)/iu;
+
 function isRelevant(question, quote) {
+  if (asksPrice.test(question.trim()) && !hasPrice.test(quote)) return false;
   const terms = new Set(words(question));
   const quoteWords = new Set(words(quote));
   const overlap = [...terms].filter(word => quoteWords.has(word)).length;
