@@ -54,7 +54,7 @@ function splitsSurrogate(value, index) {
     && inRange(value.charCodeAt(index), 0xdc00, 0xdfff);
 }
 
-function makePreview(input, notes) {
+function makePreview(input, notes, destination, privacyTerms) {
   if (!Array.isArray(notes) || notes.length > limits.notes) fail('source-unavailable');
   const byId = new Map(notes.map(note => [String(note?._id).toLowerCase(), note]));
   const excerpts = input.selections.map((selection, index) => {
@@ -71,7 +71,7 @@ function makePreview(input, notes) {
     if (!textWithin(quote, limits.excerpt)) fail('invalid-input');
     return { alias: 'source-' + (index + 1), ...selection, quote };
   });
-  return { question: input.question, destination: fixtureDestination, privacyTerms: fixtureTerms, excerpts };
+  return { question: input.question, destination, privacyTerms, excerpts };
 }
 
 // Stop waiting even when a fixture ignores the signal. No downstream step starts after abort.
@@ -136,7 +136,7 @@ function sameCitationSet(left, right) {
   return left.length === right.length && left.every(anchor => right.some(other => sameSpan(anchor, other)));
 }
 
-async function verifyResponse(raw, preview, adjudicate, context) {
+async function verifyResponse(raw, preview, adjudicate, context, synthetic) {
   if (typeof raw !== 'string' || raw.length > limits.response) fail('invalid-response');
   let response;
   try { response = JSON.parse(raw); } catch { fail('invalid-response'); }
@@ -167,26 +167,35 @@ async function verifyResponse(raw, preview, adjudicate, context) {
     if (accepted) items.push({ ...candidate, support: verdict });
     else omitted++;
   }
-  return { status: items.length ? 'answered' : 'abstained', synthetic: true, items, omitted };
+  return { status: items.length ? 'answered' : 'abstained', synthetic, items, omitted };
 }
 
 export function createResearchService({
   fixtureMode = false, readOwnedNotes, fixtureAdapter, adjudicate, reserve,
-  timeoutMs = limits.timeoutMs,
+  timeoutMs = limits.timeoutMs, liveProvider, adapter, ownerId,
 } = {}) {
-  const enabled = fixtureMode === true && fixtureAdapter?.kind === 'synthetic-fixture'
-    && typeof fixtureAdapter.answer === 'function' && typeof readOwnedNotes === 'function'
+  const synthetic = !liveProvider;
+  const selectedAdapter = synthetic ? fixtureAdapter : adapter;
+  const modeAllowed = synthetic
+    ? fixtureMode === true && fixtureAdapter?.kind === 'synthetic-fixture'
+    : isId(ownerId) && typeof liveProvider.destination === 'string' && typeof liveProvider.privacyTerms === 'string';
+  const enabled = modeAllowed
+    && typeof selectedAdapter?.answer === 'function' && typeof readOwnedNotes === 'function'
     && typeof adjudicate === 'function' && typeof reserve === 'function'
-    && inRange(timeoutMs, 1, limits.timeoutMs);
+    && inRange(timeoutMs, 1, synthetic ? limits.timeoutMs : 10000);
+
+  const availableFor = owner => enabled && (synthetic || owner === ownerId);
 
   async function preview(trustedOwner, input, { signal } = {}) {
     if (!enabled) return { status: 'disabled' };
     if (!isId(trustedOwner)) return { status: 'unauthenticated' };
     const owner = trustedOwner.toLowerCase();
+    if (!availableFor(owner)) return { status: 'disabled' };
     return withinDeadline(timeoutMs, signal, async context => {
       const selection = normalizeInput(input);
       const readPreview = async ({ step, signal: readSignal }) => makePreview(selection,
-        await step(() => readOwnedNotes(owner, { signal: readSignal })));
+        await step(() => readOwnedNotes(owner, { signal: readSignal })),
+        liveProvider?.destination ?? fixtureDestination, liveProvider?.privacyTerms ?? fixtureTerms);
       const original = await readPreview(context);
       const canonical = JSON.stringify(original);
       const expires = performance.now() + RESEARCH_PREVIEW_LIFETIME_MS;
@@ -213,8 +222,8 @@ export function createResearchService({
               question: current.question,
               excerpts: current.excerpts.map(({ alias, quote }) => ({ alias, quote })),
             };
-            const raw = await answerContext.step(() => fixtureAdapter.answer(payload, { signal: answerContext.signal }));
-            const result = await verifyResponse(raw, current, adjudicate, answerContext);
+            const raw = await answerContext.step(() => selectedAdapter.answer(payload, { signal: answerContext.signal }));
+            const result = await verifyResponse(raw, current, adjudicate, answerContext, synthetic);
             const latest = await readPreview(answerContext);
             if (JSON.stringify(latest) !== canonical) fail('source-changed');
             return result;
@@ -226,9 +235,9 @@ export function createResearchService({
         return result;
       };
 
-      return { status: 'preview', synthetic: true, display: structuredClone(original), confirm };
+      return { status: 'preview', synthetic, display: structuredClone(original), confirm };
     });
   }
 
-  return { available: enabled, preview };
+  return { available: enabled, availableFor, synthetic, preview };
 }

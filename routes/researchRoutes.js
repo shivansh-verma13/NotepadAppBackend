@@ -42,7 +42,7 @@ export function createResearchRouter(fixtureOptions) {
   });
   router.use(verifyToken);
   router.use((_req, res, next) => {
-    if (!service.available) return sendStatus(res, "disabled");
+    if (!service.availableFor(res.locals.jwtData.id.toLowerCase())) return sendStatus(res, "disabled");
     next();
   });
 
@@ -90,7 +90,7 @@ export function createResearchRouter(fixtureOptions) {
     }
   }
 
-  router.get("/capabilities", (_req, res) => res.json({ available: true, synthetic: true }));
+  router.get("/capabilities", (_req, res) => res.json({ available: true, synthetic: service.synthetic }));
 
   router.post("/preview", handle(async (req, res, owner, signal) => {
     const { body } = req;
@@ -108,7 +108,7 @@ export function createResearchRouter(fixtureOptions) {
       const previewId = randomBytes(32).toString("base64url");
       const timer = setTimeout(() => discard(previewId), RESEARCH_PREVIEW_LIFETIME_MS).unref();
       previews.set(previewId, { owner, confirm: result.confirm, timer });
-      return res.json({ status: "preview", synthetic: true, display: result.display, previewId });
+      return res.json({ status: "preview", synthetic: service.synthetic, display: result.display, previewId });
     });
   }));
 
