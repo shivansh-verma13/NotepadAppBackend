@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { loadCloudflareResearch } from "./controllers/cloudflare-research.js";
 import { createApp } from "./app.js";
 import { readConfig } from "./utils/config.js";
 import { connectToDatabase, disconnectFromDatabase } from "./db/connections.js";
@@ -6,7 +7,8 @@ import { connectToDatabase, disconnectFromDatabase } from "./db/connections.js";
 async function startServer() {
   const settings = readConfig();
   await connectToDatabase(settings.mongoUrl);
-  const server = createApp(settings).listen(settings.port, () => console.log("Notes API ready"));
+  const liveResearch = await loadCloudflareResearch();
+  const server = createApp(settings, { liveResearch }).listen(settings.port, () => console.log("Notes API ready"));
   server.on("error", async () => {
     console.error("Notes API could not listen");
     await disconnectFromDatabase();

@@ -8,7 +8,7 @@ import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createAuthLimiter } from "./utils/auth-limiter.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
 
-export function createApp(settings, { researchFixture } = {}) {
+export function createApp(settings, { researchFixture, liveResearch } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
@@ -28,7 +28,7 @@ export function createApp(settings, { researchFixture } = {}) {
   app.post(["/notepad/user/login", "/notepad/user/register"], authLimiter);
   app.use(express.json({ limit: "128kb" }));
   app.use(cookieParser(settings.cookieSecret));
-  app.use("/notepad/research", createResearchRouter(settings.production ? undefined : researchFixture));
+  app.use("/notepad/research", createResearchRouter(settings.production ? liveResearch : (researchFixture ?? liveResearch)));
   app.get("/health", (_req, res) => {
     const ready = mongoose.connection.readyState === 1;
     res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });

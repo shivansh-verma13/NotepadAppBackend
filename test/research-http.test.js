@@ -18,7 +18,7 @@ function previewInput(noteId = NOTE, revision = 2) {
   return { question: QUESTION, selections: [{ noteId, revision, start: 0, end: QUOTE.length }] };
 }
 
-async function serve(t, fixture, production = false) {
+async function serve(t, fixture, production = false, liveResearch) {
   const jwtSecret = randomBytes(32).toString("hex");
   const cookieSecret = randomBytes(32).toString("hex");
   const proxySecret = randomBytes(32).toString("hex");
@@ -35,7 +35,7 @@ async function serve(t, fixture, production = false) {
     MONGODB_URL: "mongodb://127.0.0.1/synthetic", FRONTEND_ORIGINS: originDefault,
     NODE_ENV: production ? "production" : "test",
   });
-  const server = createApp(settings, fixture ? { researchFixture: fixture } : undefined).listen(0, "127.0.0.1");
+  const server = createApp(settings, { researchFixture: fixture, liveResearch }).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
 
@@ -228,4 +228,31 @@ test("a disconnected confirmation cancels synthetic work and releases the reserv
   assert.equal(answerSignal.reason, "cancelled");
   assert.deepEqual((await request("confirm", { body })).body, { status: "preview-expired" });
   assert.deepEqual(state.adjudications, []);
+});
+
+test("production mode exposes the live pilot only to the approved signed-in owner", async t => {
+  const { options, state } = fixture();
+  const request = await serve(t, undefined, true, {
+    ...options,
+    liveProvider: { destination: "Cloudflare Workers AI", privacyTerms: "Fictional test only" },
+    adapter: options.fixtureAdapter,
+    ownerId: OWNER,
+  });
+  assert.equal((await request("capabilities", { owner: null })).status, 401);
+  assert.equal((await request("capabilities", { owner: OTHER })).status, 503);
+  assert.deepEqual((await request("capabilities")).body, { available: true, synthetic: false });
+  assert.equal((await request("preview", { body: previewInput(), owner: OTHER })).status, 503);
+  assert.deepEqual(state.reads, []);
+  const preview = await request("preview", { body: previewInput() });
+  assert.equal(preview.body.synthetic, false);
+  assert.equal(preview.body.display.excerpts[0].quote, QUOTE);
+  const body = { previewId: preview.body.previewId, explicitConsent: true };
+  assert.equal((await request("confirm", { body, owner: OTHER })).status, 503);
+  assert.equal((await request("confirm", { body: { ...body, explicitConsent: false } })).status, 400);
+  assert.deepEqual(state.calls, []);
+  const answer = await request("confirm", { body });
+  assert.equal(answer.body.synthetic, false);
+  assert.equal(answer.body.items[0].accounts[0].citations[0].quote, QUOTE);
+  assert.equal((await request("confirm", { body })).status, 410);
+  assert.equal(state.calls.length, 1);
 });
