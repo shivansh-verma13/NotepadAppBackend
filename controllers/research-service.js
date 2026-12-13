@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 
 export const RESEARCH_PREVIEW_LIFETIME_MS = 120000;
+const summaryQuestion = 'Summarize the selected excerpts.';
 
 const limits = Object.freeze({
   question: 500, excerpts: 5, excerpt: 1000, excerptTotal: 4000,
@@ -29,6 +30,9 @@ function fail(status) {
 function normalizeInput(input) {
   if (!textWithin(input?.question, limits.question) || !Array.isArray(input.selections)
       || !inRange(input.selections.length, 1, limits.excerpts)) fail('invalid-input');
+  if (input.intent !== undefined && (input.intent !== 'summary' || input.question !== summaryQuestion)) {
+    fail('invalid-input');
+  }
 
   let total = 0;
   const unique = new Set();
@@ -45,7 +49,7 @@ function normalizeInput(input) {
     unique.add(key);
     return anchor;
   });
-  return { question: input.question, selections };
+  return { question: input.question, selections, intent: input.intent };
 }
 
 function splitsSurrogate(value, index) {
@@ -136,7 +140,7 @@ function sameCitationSet(left, right) {
   return left.length === right.length && left.every(anchor => right.some(other => sameSpan(anchor, other)));
 }
 
-async function verifyResponse(raw, preview, adjudicate, context, synthetic) {
+async function verifyResponse(raw, preview, adjudicate, context, synthetic, summary) {
   if (typeof raw !== 'string' || raw.length > limits.response) fail('invalid-response');
   let response;
   try { response = JSON.parse(raw); } catch { fail('invalid-response'); }
@@ -155,6 +159,11 @@ async function verifyResponse(raw, preview, adjudicate, context, synthetic) {
     if (accounts.length !== expectedAccounts || accounts.some(account => account === null)
         || (contradiction && (accounts[0].text === accounts[1].text
           || sameCitationSet(accounts[0].citations, accounts[1].citations)))) {
+      omitted++;
+      continue;
+    }
+    if (summary && (contradiction || accounts[0].citations.length !== 1
+        || accounts[0].text !== accounts[0].citations[0].quote)) {
       omitted++;
       continue;
     }
@@ -183,6 +192,7 @@ export function createResearchService({
     && typeof selectedAdapter?.answer === 'function' && typeof readOwnedNotes === 'function'
     && typeof adjudicate === 'function' && typeof reserve === 'function'
     && inRange(timeoutMs, 1, synthetic ? limits.timeoutMs : 10000);
+  const supportsSummary = enabled && !synthetic && selectedAdapter.supportsSummary === true;
 
   const availableFor = owner => enabled && (synthetic || owner === ownerId);
 
@@ -193,6 +203,9 @@ export function createResearchService({
     if (!availableFor(owner)) return { status: 'disabled' };
     return withinDeadline(timeoutMs, signal, async context => {
       const selection = normalizeInput(input);
+      const summary = selection.intent === 'summary';
+      if (summary && !synthetic && !supportsSummary) fail('disabled');
+      const mode = summary ? { intent: 'summary' } : {};
       const readPreview = async ({ step, signal: readSignal }) => makePreview(selection,
         await step(() => readOwnedNotes(owner, { signal: readSignal })),
         liveProvider?.destination ?? fixtureDestination, liveProvider?.privacyTerms ?? fixtureTerms);
@@ -219,14 +232,15 @@ export function createResearchService({
             if (performance.now() >= expires) fail('preview-expired');
             if (JSON.stringify(current) !== canonical) fail('source-changed');
             const payload = {
+              ...mode,
               question: current.question,
               excerpts: current.excerpts.map(({ alias, quote }) => ({ alias, quote })),
             };
             const raw = await answerContext.step(() => selectedAdapter.answer(payload, { signal: answerContext.signal }));
-            const result = await verifyResponse(raw, current, adjudicate, answerContext, synthetic);
+            const result = await verifyResponse(raw, current, adjudicate, answerContext, synthetic, summary);
             const latest = await readPreview(answerContext);
             if (JSON.stringify(latest) !== canonical) fail('source-changed');
-            return result;
+            return { ...result, ...mode };
           });
         } finally {
           try { if (typeof release === 'function') release(); }
@@ -235,9 +249,9 @@ export function createResearchService({
         return result;
       };
 
-      return { status: 'preview', synthetic, display: structuredClone(original), confirm };
+      return { status: 'preview', synthetic, ...mode, display: structuredClone(original), confirm };
     });
   }
 
-  return { available: enabled, availableFor, synthetic, preview };
+  return { available: enabled, availableFor, synthetic, supportsSummary, preview };
 }

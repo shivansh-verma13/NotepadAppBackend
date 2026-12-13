@@ -90,11 +90,16 @@ export function createResearchRouter(fixtureOptions) {
     }
   }
 
-  router.get("/capabilities", (_req, res) => res.json({ available: true, synthetic: service.synthetic }));
+  router.get("/capabilities", (_req, res) => {
+    const capabilities = { available: true, synthetic: service.synthetic };
+    if (service.supportsSummary) capabilities.summary = true;
+    return res.json(capabilities);
+  });
 
   router.post("/preview", handle(async (req, res, owner, signal) => {
     const { body } = req;
-    if (!hasOnlyKeys(body, ["question", "selections"]) || !Array.isArray(body.selections)
+    const shape = body?.intent === "summary" ? ["question", "selections", "intent"] : ["question", "selections"];
+    if (!hasOnlyKeys(body, shape) || !Array.isArray(body.selections)
         || body.selections.length < 1 || body.selections.length > 5
         || !body.selections.every(selection => hasOnlyKeys(selection, ["noteId", "revision", "start", "end"]))) {
       return sendStatus(res, "invalid-input");
@@ -108,7 +113,9 @@ export function createResearchRouter(fixtureOptions) {
       const previewId = randomBytes(32).toString("base64url");
       const timer = setTimeout(() => discard(previewId), RESEARCH_PREVIEW_LIFETIME_MS).unref();
       previews.set(previewId, { owner, confirm: result.confirm, timer });
-      return res.json({ status: "preview", synthetic: service.synthetic, display: result.display, previewId });
+      const payload = { status: "preview", synthetic: service.synthetic, display: result.display, previewId };
+      if (result.intent) payload.intent = result.intent;
+      return res.json(payload);
     });
   }));
 

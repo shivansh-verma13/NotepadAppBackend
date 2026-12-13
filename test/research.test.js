@@ -273,3 +273,36 @@ test('the deadline applies to source reads and support checks, even when a fixtu
   assert.equal(blockedSupport.calls.payloads.length, 1);
   assert.equal(blockedSupport.calls.releases, 1);
 });
+
+test('a summary preview binds the fixed instruction and only emits verbatim cited suggestions', async () => {
+  const summaryQuestion = 'Summarize the selected excerpts.';
+  const fixture = harness({
+    output: serialize(
+      claim(account(selectedText, citation('source-1', selectedText))),
+      claim(account('The team approved the pilot.', citation('source-1', selectedText))),
+      claim(account(reversedText, citation('source-2', reversedText, 1))),
+    ),
+    adjudicate() { return 'qualified'; },
+  });
+  assert.deepEqual(await fixture.preview({ intent: 'summary', question, selections }), { status: 'invalid-input' });
+  assert.deepEqual(await fixture.preview({ intent: 'unknown', question: summaryQuestion, selections }), { status: 'invalid-input' });
+  assert.deepEqual(fixture.calls.reads, []);
+
+  const { display, confirm, intent } = await fixture.preview({ intent: 'summary', question: summaryQuestion, selections });
+  assert.equal(intent, 'summary');
+  assert.equal(display.question, summaryQuestion);
+  assert.deepEqual(await confirm(owner, { explicitConsent: false }), { status: 'consent-required' });
+  assert.deepEqual(fixture.calls.payloads, []);
+
+  const result = await confirm(owner, consent);
+  assert.deepEqual(result, {
+    status: 'answered', synthetic: true, intent: 'summary', omitted: 2,
+    items: [{ kind: 'claim', accounts: [{ text: selectedText, citations: [{ ...selections[0], quote: selectedText }] }],
+      support: 'qualified' }],
+  });
+  assert.deepEqual(fixture.calls.payloads, [{
+    intent: 'summary', question: summaryQuestion,
+    excerpts: [selectedText, reversedText, embeddedText].map((quote, index) => ({ alias: 'source-' + (index + 1), quote })),
+  }]);
+  assert.equal((await confirm(owner, consent)).status, 'preview-expired');
+});
