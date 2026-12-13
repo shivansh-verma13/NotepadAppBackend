@@ -256,3 +256,43 @@ test("production mode exposes the live pilot only to the approved signed-in owne
   assert.equal((await request("confirm", { body })).status, 410);
   assert.equal(state.calls.length, 1);
 });
+
+test("only the summary intent accepts the fixed instruction and echoes its intent", async t => {
+  const { options, state } = fixture();
+  const request = await serve(t, options);
+  const body = { ...previewInput(), question: "Summarize the selected excerpts.", intent: "summary" };
+  for (const invalid of [{ ...body, question: QUESTION }, { ...body, intent: "question" }, { ...body, pdf: "raw input" }]) {
+    assert.deepEqual((await request("preview", { body: invalid })).body, { status: "invalid-input" });
+  }
+  assert.deepEqual(state.reads, []);
+
+  const preview = await request("preview", { body });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.intent, "summary");
+  assert.equal(preview.body.display.question, body.question);
+  assert.deepEqual(state.calls, []);
+  const confirmation = { previewId: preview.body.previewId, explicitConsent: true };
+  assert.equal((await request("confirm", { owner: OTHER, body: confirmation })).status, 410);
+  assert.equal((await request("confirm", { body: { ...confirmation, intent: "summary" } })).status, 400);
+  assert.deepEqual(state.calls, []);
+  const result = await request("confirm", { body: confirmation });
+  assert.equal(result.body.intent, "summary");
+  assert.equal(result.body.items[0].accounts[0].citations[0].quote, QUOTE);
+  assert.equal(state.calls.length, 1);
+  assert.equal((await request("confirm", { body: confirmation })).status, 410);
+});
+
+test("summary capability is advertised to the configured live owner only", async t => {
+  const { options } = fixture();
+  const liveResearch = {
+    readOwnedNotes: options.readOwnedNotes,
+    liveProvider: { destination: "Fictional HTTP endpoint", privacyTerms: "Fictional test terms." },
+    adapter: { ...options.fixtureAdapter, supportsSummary: true },
+    adjudicate: options.adjudicate,
+    reserve: options.reserve,
+    ownerId: OWNER,
+  };
+  const request = await serve(t, undefined, true, liveResearch);
+  assert.deepEqual((await request("capabilities")).body, { available: true, synthetic: false, summary: true });
+  assert.deepEqual((await request("capabilities", { owner: OTHER })).body, { status: "disabled" });
+});
