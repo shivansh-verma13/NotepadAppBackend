@@ -130,15 +130,12 @@ export function createEmailRecoveryRouter(settings, fixture) {
     const link = new URL("/account/recovery", config.origin);
     link.searchParams.set("action", kind);
     link.hash = new URLSearchParams({ token }).toString();
-    return reserveSend(to).then(allowed => {
-      if (!allowed) throw new Error("Recovery mail unavailable");
-      return send({
+    return Promise.resolve().then(() => send({
         to,
         subject: verify ? "Verify your Notes recovery email" : "Reset your Notes password",
         text: (verify ? "Confirm this recovery email address for Notes." : "Use this link to reset your Notes password.")
           + "\n\n" + link.href + "\n\nThis link expires in 30 minutes and can only be used once. If you did not request it, ignore this message.",
-      });
-    }).finally(() => { mailInFlight -= 1; });
+      })).finally(() => { mailInFlight -= 1; });
   }
 
   router.use((_req, res, next) => {
@@ -162,13 +159,19 @@ export function createEmailRecoveryRouter(settings, fixture) {
     if (!passwordFits(password, 6)) return res.status(401).json({ message: "Current password is incorrect." });
     try {
       const { id, sessionVersion = 0 } = res.locals.jwtData;
-      const u = await UserModel.findById(id).select("password +sessionVersion +verifiedRecoveryEmail").lean();
+      const u = await UserModel.findById(id).select("password +sessionVersion +verifiedRecoveryEmail +pendingRecoveryEmail").lean();
       if (!u || (u.sessionVersion ?? 0) !== sessionVersion || !(await compare(password, u.password))) {
         return res.status(401).json({ message: "Current password is incorrect." });
       }
       if (u.verifiedRecoveryEmail === email) return res.status(409).json({ message: "That recovery email is already verified." });
-      const token = issue(id);
       const issued = new Date(now());
+      if (+u.pendingRecoveryEmail?.sentAt > +issued - COOLDOWN) {
+        return res.status(429).json({ message: "Wait a few minutes before trying again." });
+      }
+      if (!(await reserveSend(email))) {
+        return res.status(503).json({ message: "Could not send the verification email. Try again shortly." });
+      }
+      const token = issue(id);
       const pending = { email, digest: digest(token), sentAt: issued, expiresAt: new Date(+issued + TTL) };
       const claimed = await UserModel.updateOne({ _id: id, password: u.password, sessionVersion: u.sessionVersion ?? null,
         $or: [{ "pendingRecoveryEmail.sentAt": { $exists: false } }, { "pendingRecoveryEmail.sentAt": { $lte: new Date(+issued - COOLDOWN) } }],
@@ -201,11 +204,13 @@ export function createEmailRecoveryRouter(settings, fixture) {
   });
 
   async function queueReset(username, email, id) {
-    const users = await UserModel.find({ username, verifiedRecoveryEmail: email, ...(id ? { _id: id } : {}) }).select("_id +sessionVersion").limit(2).lean();
+    const users = await UserModel.find({ username, verifiedRecoveryEmail: email, ...(id ? { _id: id } : {}) }).select("_id +sessionVersion +emailReset").limit(2).lean();
     if (users.length !== 1) return;
     const u = users[0];
-    const token = issue(u._id);
     const issued = new Date(now());
+    // Preserve any still-valid token when the rate budget refuses a resend.
+    if (+u.emailReset?.sentAt > +issued - COOLDOWN || !(await reserveSend(email))) return;
+    const token = issue(u._id);
     const claim = { email, digest: digest(token), sentAt: issued, expiresAt: new Date(+issued + TTL) };
     const result = await UserModel.updateOne({ _id: u._id, verifiedRecoveryEmail: email, sessionVersion: u.sessionVersion ?? null,
       $or: [{ "emailReset.sentAt": { $exists: false } }, { "emailReset.sentAt": { $lte: new Date(+issued - COOLDOWN) } }],

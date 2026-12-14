@@ -88,6 +88,7 @@ test("verified-email lifecycle with captured mail and MongoDB", { timeout: 18000
   await requestLink({ username, email });
   assert.equal(sent.length, 3);
   const reset = linkFrom(sent[2]);
+  now += 4 * 60 * 1000;
   // Shared with enrollment; the cap cannot reveal whether a mailbox matches on reset.
   assert.deepEqual(await requestLink({ username, email }), unknownMessage);
   assert.equal((await emailCall("enroll", { email: "other@example.test", password: oldPassword }, cookie)).status, 503);
