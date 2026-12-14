@@ -1,0 +1,8 @@
+# Ask My Notes (isolated experiment)
+
+This branch is dormant: no production routes, migrations, credentials, embeddings, note writes, or Atlas provisioning. Test using `node --test test/ask-my-notes.test.js`.
+
+- Use a non-production indexed chunk collection containing only opted-in, owner-scoped entries. The Vector Search index descriptor is returned by `vectorIndex(dimensions)`; match the configured local embedding model exactly. MongoDB [compatibility requirements](https://www.mongodb.com/docs/vector-search/deployment/compatibility-limitations/) apply independently of cluster access. Atlas project listing gave `INVALID_ARGUMENT`; an eligible test cluster/index was not verified or provisioned.
+- After retrieval, check current revision from authoritative state and hydrate exact chunks from immutable snapshots. Old citations remain exact, never fall forward to the latest note, and must return not found for deleted/unauthorized snapshots. The indexing pipeline must handle opt-out, note/account lifecycle, storage retention and tombstones before integration.
+- Optional bounded decay multiplies semantic score by `0.85 + 0.15 * 2^(-ageDays/30)`. The age-sensitive part halves after 30 days and relevance can lose at most 15%. The fictional example ranks the new launch-plan note first with decay and the older note first without decay; this demonstrates behavior, not retrieval-quality uplift.
+- Retrieval powers a cited extractive draft, not a generative answer. The save adapter remains unwired: authenticated approval must bind an immutable draft's ID and payload to the owner, with transactional receipt consumption and idempotent note creation. Never give retrieval logic or the proposal a direct note-write path. No paid provider is configured.
