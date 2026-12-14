@@ -1,15 +1,26 @@
 # Notes API
 
-Backend source for Shivansh Verma's private notes product, paired with MERN-NotePadApp-Frontend. The upgrade/notes-v1 branch preserves the original Express/Mongoose/JWT stack and endpoint contracts while modernizing one verified slice at a time. First slice: reliable, validated, owner-scoped atomic note mutations. It is not yet a verified hosted release or AI product.
+Express and MongoDB backend for the [Notes frontend](https://github.com/shivansh-verma13/MERN-NotePadApp-Frontend). It handles sign-in, private notes, and the owner-only Cloudflare research pilot.
 
-## Local setup
-Node 22+, npm ci. Configure MONGODB_URL, JWT_SECRET and COOKIE_SECRET in an ignored .env file; never commit real values. npm start defaults to port 4040 after a successful database connection. Configure exact FRONTEND_ORIGINS; cookies are host-only, and writes require an allowed Origin plus X-Notes-Request: 1. See [local integration and paired deployment contract](docs/LOCAL_INTEGRATION.md). Use synthetic local data until browser and hosted checks pass.
+[Open Notes](https://nottepaddapp.netlify.app/) · [Render readiness](https://notepadapp.onrender.com/health)
 
-## API and storage
-/notepad/notes/all-notes (GET), /newNote (POST title/content), /updateNote (PATCH noteID/content), /deleteNote/:noteID (DELETE), under the same prefix. Signed JWT cookies identify the owner. Embedded notes retain original IDs; no migration or deletion was run. Atomic push/set/pull prevent whole-array overwrites. New notes: title 1–120 characters, content 1–20,000, at most 200 notes; legacy over-limit accounts remain readable/editable/deletable. A missing/foreign note returns 404. Controller responses retain notes/userNotes keys used by the paired frontend.
+## Run locally
 
-## Checks and limitations
-npm test; npm run test:integration (temporary real local MongoDB with synthetic fixtures); npm run lint (syntax checks). No compile/typecheck is applicable to plain JS. See docs/VERIFICATION.md for mock versus live scope. Local cookie/CSRF and real Mongo CRUD/reconnect/concurrent cap tests are implemented. Browser/hosted authentication, username index review, dependency remediation, bounded legacy reads, pagination, rate limiting and a deployment preview remain; no security-complete release claim. Back up existing data before any future migration. No AI integration or live demo is claimed in this slice.
+Install Node 22+ and run `npm ci`. Configure `MONGODB_URL`, `JWT_SECRET`, `COOKIE_SECRET`, and the exact `FRONTEND_ORIGINS` in an ignored `.env` file, then run `npm start`. The API defaults to port 4040. See [local integration](docs/LOCAL_INTEGRATION.md) for local cookie and proxy settings.
 
-## Continuity
-BACKLOG.md, UPGRADE_LOG.md and docs/DECISIONS.md record acceptance criteria and trade-offs. docs/automation contains a reproducible daily runner; the configured local scheduler uses the owner's persistent outputs copy. It makes PRs on upgrade branches and never auto-merges or updates production. See that directory for manual/pause controls and the desktop availability constraint.
+## Notes and research
+
+- Notes operations live under `/notepad/notes`. Signed cookies identify the owner. Writes require an allowed origin and the `X-Notes-Request: 1` header.
+- Updates and deletes check the saved revision. The create retry key prevents duplicate notes when the client retries an uncertain save.
+- Formatting saves alongside the plain note text. Search and source citations use the original text offsets. Existing notes need no migration.
+- The owner-only AI pilot sends approved questions and excerpts to Cloudflare after a preview and one-use confirmation. Provider credentials stay on the backend.
+
+## Checks and deployment
+
+```sh
+npm run lint
+npm test
+npm run test:integration
+```
+
+Integration tests use disposable local MongoDB with synthetic data. Render deploys `master` after CI passes. `GET /health` reports database readiness and, on Render, the running Git commit. The frontend release gate checks that revision and its GitHub CI before Netlify builds a production release.
