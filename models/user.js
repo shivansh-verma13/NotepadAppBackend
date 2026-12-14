@@ -14,12 +14,22 @@ noteSchema.set("toJSON", { transform: (_note, value) => {
   return value;
 } });
 
+const recoveryChallengeSchema = new mongoose.Schema({
+  email: { type: String, required: true },
+  digest: { type: String, required: true },
+  sentAt: { type: Date, required: true },
+  expiresAt: { type: Date, required: true },
+}, { _id: false });
+
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   username: { type: String, required: true },
   password: { type: String, required: true },
   sessionVersion: { type: Number, min: 0, select: false },
   recoveryDigest: { type: String, select: false },
+  verifiedRecoveryEmail: { type: String, select: false },
+  pendingRecoveryEmail: { type: recoveryChallengeSchema, select: false },
+  emailReset: { type: recoveryChallengeSchema, select: false },
   notes: [noteSchema],
   noteCreates: [{
     _id: false,

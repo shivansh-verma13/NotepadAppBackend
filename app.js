@@ -2,13 +2,14 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import router from "./routes/index.js";
+import { createEmailRecoveryRouter } from "./routes/emailRecoveryRoutes.js";
 import { createResearchRouter } from "./routes/researchRoutes.js";
 import mongoose from "mongoose";
 import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createAuthLimiter } from "./utils/auth-limiter.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
 
-export function createApp(settings, { researchFixture, liveResearch } = {}) {
+export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
@@ -44,6 +45,9 @@ export function createApp(settings, { researchFixture, liveResearch } = {}) {
       ...(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit) ? { commit } : {}),
     });
   });
+  const emailRecovery = createEmailRecoveryRouter(settings, settings.production ? undefined : emailRecoveryFixture);
+  app.locals.emailRecoveryEnabled = emailRecovery.emailRecoveryEnabled;
+  app.use("/notepad/user/email-recovery", emailRecovery);
   app.use("/notepad", router);
   app.use((error, _req, res, _next) => {
     const status = error.type === "entity.too.large" ? 413 : error.type === "entity.parse.failed" ? 400 : 500;
