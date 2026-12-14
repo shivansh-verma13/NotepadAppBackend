@@ -66,8 +66,8 @@ try {
       [void](Invoke-Bounded $git @('-C',$destination,'config','user.email','115868006+shivansh-verma13@users.noreply.github.com') $root)
     }
     $summaryPath = Join-Path $runRoot 'summary.md'
-    $prompt = $policy + "`nRun checkout: $runRoot`nActive product: $($state.product). Branch: $($state.branch). Read both repositories and their UPGRADE_LOG.md before choosing the next task."
-    if ($SmokeTest) { $prompt = 'Read the two repository upgrade logs only. Do not modify files, commit, push, create a PR, deploy or call providers. Summarize the active task and known blockers. This tests authenticated noninteractive execution. Never include credentials.' }
+    $prompt = $policy + "`nRun checkout: $runRoot`nActive product: $($state.product). Branch: $($state.branch). Active repositories: $($state.repositories -join ', '). Next task: $($state.nextTask) Read project instructions and UPGRADE_LOG.md or BACKLOG.md where present; if missing, use the first run to establish them. Do not begin unrelated work."
+    if ($SmokeTest) { $prompt = "Read-only smoke test. Expected product: $($state.product). Expected repositories: $($state.repositories -join ', '). Confirm the path and branch of those two checked-out repositories and note whether upgrade logs exist. Do not modify files, commit, push, create a PR, deploy, or call providers. Never include credentials." }
     [void](Invoke-Bounded $codex @('exec','--approve-for-me','--skip-git-repo-check','-C',$runRoot,'--output-last-message',$summaryPath,'-') $runRoot $prompt)
     if (!(Test-Path -LiteralPath $summaryPath)) { throw 'Agent completed without a run summary' }
     Write-Output (Get-Content -LiteralPath $summaryPath -Raw)
