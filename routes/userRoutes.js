@@ -1,3 +1,4 @@
+import { enrollRecovery, resetPassword } from "../controllers/password-recovery.js";
 import express from "express";
 import {
   userLogin,
@@ -10,13 +11,15 @@ import {
   loginValidator,
   registerValidator,
 } from "../utils/validators.js";
-import { verifyToken } from "../utils/token-manager.js";
+import { verifySession } from "../utils/token-manager.js";
 
 const userRoutes = express.Router();
 
+userRoutes.post("/recovery-code", verifySession, enrollRecovery);
+userRoutes.post("/password-reset", resetPassword);
 userRoutes.post("/login", validate(loginValidator), userLogin);
 userRoutes.post("/register", validate(registerValidator), userRegister);
-userRoutes.get("/auth", verifyToken, verifyUser);
+userRoutes.get("/auth", verifySession, verifyUser);
 userRoutes.post("/logout", userLogout);
 userRoutes.get("/logout", (_req, res) => res.set("Allow", "POST").status(405).json({ message: "Use POST to log out" }));
 

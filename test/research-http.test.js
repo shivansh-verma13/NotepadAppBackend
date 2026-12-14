@@ -1,3 +1,4 @@
+import { UserModel } from "../models/user.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
@@ -22,6 +23,7 @@ async function serve(t, fixture, production = false, liveResearch) {
   const jwtSecret = randomBytes(32).toString("hex");
   const cookieSecret = randomBytes(32).toString("hex");
   const proxySecret = randomBytes(32).toString("hex");
+  t.mock.method(UserModel, "findById", () => ({ select: () => ({ lean: async () => ({ name: "Fictional" }) }) }));
   const previousSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = jwtSecret;
   t.after(() => {

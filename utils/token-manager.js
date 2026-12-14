@@ -1,6 +1,7 @@
+import { UserModel } from "../models/user.js";
 import jwt from "jsonwebtoken";
 import { COOKIE_NAME } from "./constants.js";
-export const createToken = (username,id,expiresIn) => jwt.sign({username,id},process.env.JWT_SECRET,{expiresIn,algorithm:"HS256"});
+export const createToken = (username,id,expiresIn,sessionVersion = 0) => jwt.sign({username,id,sessionVersion},process.env.JWT_SECRET,{expiresIn,algorithm:"HS256"});
 export const verifyToken = (req,res,next) => {
   const token = req.signedCookies?.[COOKIE_NAME];
   if (typeof token !== "string" || !token.trim()) return res.status(401).json({message:"Authentication required"});
@@ -11,3 +12,15 @@ export const verifyToken = (req,res,next) => {
   } catch { return res.status(401).json({message:"Authentication required"}); }
   return next();
 };
+
+export const verifySession = (req, res, next) => verifyToken(req, res, async () => {
+  try {
+    const { id, sessionVersion = 0 } = res.locals.jwtData;
+    const user = await UserModel.findById(id).select("+sessionVersion name").lean();
+    if (!user || !Number.isSafeInteger(sessionVersion) || sessionVersion !== (user.sessionVersion ?? 0)) {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+    res.locals.sessionName = user.name;
+    return next();
+  } catch (error) { return next(error); }
+});

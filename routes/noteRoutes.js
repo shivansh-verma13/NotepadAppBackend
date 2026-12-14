@@ -5,13 +5,13 @@ import {
   getUserNotes,
   updateUserNote,
 } from "../controllers/note-controllers.js";
-import { verifyToken } from "../utils/token-manager.js";
+import { verifySession } from "../utils/token-manager.js";
 
 const noteRoutes = express.Router();
 
-noteRoutes.get("/all-notes", verifyToken, getUserNotes);
-noteRoutes.post("/newNote", verifyToken, createUserNote);
-noteRoutes.delete("/deleteNote/:noteID", verifyToken, deleteNote);
-noteRoutes.patch("/updateNote", verifyToken, updateUserNote);
+noteRoutes.get("/all-notes", verifySession, getUserNotes);
+noteRoutes.post("/newNote", verifySession, createUserNote);
+noteRoutes.delete("/deleteNote/:noteID", verifySession, deleteNote);
+noteRoutes.patch("/updateNote", verifySession, updateUserNote);
 
 export default noteRoutes;

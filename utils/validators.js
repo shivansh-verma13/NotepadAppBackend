@@ -8,6 +8,7 @@ export const validate = (validations) => async (req, res, next) => {
 };
 
 export const loginValidator = [
+  body("accountId").optional().isString().bail().matches(/^[a-f0-9]{24}$/),
   body("username").isString().bail().trim().isLength({ min: 1, max: 100 }),
   body("password").isString().bail().isLength({ min: 6, max: 72 }).bail()
     .custom(value => Buffer.byteLength(value, "utf8") <= 72),
