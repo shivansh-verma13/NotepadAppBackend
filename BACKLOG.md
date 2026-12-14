@@ -1,6 +1,15 @@
 # Modernization backlog — October 5, 2026
 
-## December 14, 2026 — proposed Notes-to-VideoMeet handoff
+## December 14, 2026 — current Notes release checkpoint
+
+**Status: deployed; handed off to VideoMeet.** This entry supersedes older “Notes stays active,” “PRs remain open,” and no-deployment statements below, which describe earlier snapshots. It does not mark every historical verification item complete.
+
+- **Verified production releases:** [Netlify frontend](https://nottepaddapp.netlify.app/) at `b56fee522bd67850dacf3ad269cee5e659d2fb0b` ([production smoke](https://github.com/shivansh-verma13/MERN-NotePadApp-Frontend/actions/runs/49288739891)); [Render backend](https://notepadapp.onrender.com/health) at `3972af9792b879f311eac0f0c760678cbb0ba9dc` ([backend CI](https://github.com/shivansh-verma13/NotepadAppBackend/actions/runs/49288610656)). Earlier signed-in production smoke verified creating, reopening after refresh, and deleting a disposable note.
+- **Shipped:** Ink in Place loading states; the PDF Sources panel fix; signed-in Guided Spotlight; the public Field Guide, now exposed near the top of login and signup; saved-code recovery and signed-out reset via an enrolled, verified email. Frontend CI was updated to Node 24-native Actions while keeping the app test runtime on Node 22. Both `master` branches were verified to require `verify` for everyone.
+- **Security and verification limits:** Live API traffic uses the signed Netlify proxy. Persistent recovery-email budgets cap attempts at 3 per recipient per UTC hour and 30 globally per UTC day by default. Production capability and generic reset responses were verified; synthetic email and temporary MongoDB integration checks passed. Actual delivery to a real inbox remains unverified. This is not a claim of DDoS immunity or a full end-to-end production recovery test.
+- **Next:** The [scheduler checkpoint](https://github.com/shivansh-verma13/NotepadAppBackend/blob/master/docs/automation/progress.json) selects VideoMeet. The [Windows handoff](https://github.com/shivansh-verma13/NotepadAppBackend/blob/1e439d1f7c43d37d3434fc4e76804bc0120d136b/docs/automation/VIDEOMEET_HANDOFF.md) records the local sync and read-only smoke steps; those are not verified yet. Do not restart unattended Notes work from the older entries. Treat any further Notes testing or fixes as separately scoped maintenance.
+
+## December 14, 2026 — earlier Notes-to-VideoMeet proposal (historical)
 
 The public Notes release is deployed. The signed-in browser check verified creating a note, reopening it after refresh, and removing the disposable note. Loading and password recovery are separate release work, reviewed through the paired PRs; do not report those features as live before production verification. Account recovery is opt-in, via a saved code, because Notes has no verified email addresses.
 
