@@ -26,6 +26,9 @@ export function createApp(settings, { researchFixture, liveResearch } = {}) {
   }
   const authLimiter = createAuthLimiter(settings.authLimit);
   app.post(["/notepad/user/login", "/notepad/user/register"], authLimiter);
+  const noteBody = express.json({ limit: "256kb" });
+  app.post("/notepad/notes/newNote", noteBody);
+  app.patch("/notepad/notes/updateNote", noteBody);
   app.use(express.json({ limit: "128kb" }));
   app.use(cookieParser(settings.cookieSecret));
   app.use("/notepad/research", createResearchRouter(settings.production ? liveResearch : (researchFixture ?? liveResearch)));

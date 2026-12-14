@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createNoteControllers } from '../controllers/notes-service.js';
 import { verifyToken, createToken } from '../utils/token-manager.js';
 import { COOKIE_NAME } from '../utils/constants.js';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const owner = '111111111111111111111111';
 const noteID = '222222222222222222222222';
@@ -32,7 +32,9 @@ test('edit and delete cannot target a note without its authenticated owner', asy
   const remove=response(); await controller.deleteNote({params:{noteID}},remove);
   assert.equal(edit.code,404); assert.equal(remove.code,404);
   for(const query of seen) assert.deepEqual(query.filter,{_id:owner,'notes._id':noteID});
-  assert.deepEqual(seen[0].update,{$set:{'notes.$.content':'updated'},$inc:{'notes.$.revision':1}});
+  const conditions = seen[0].update[0].$set.notes.$map.in.$cond;
+  assert.equal(conditions[0].$eq[1].toString(),noteID);
+  assert.deepEqual(conditions[1].$mergeObjects[1].content,{$literal:'updated'});
   assert.deepEqual(seen[1].update,{$pull:{notes:{_id:noteID}}});
 });
 test('unauthenticated and malformed IDs fail before database access', async () => {
@@ -98,4 +100,51 @@ test('conflict lookup errors use the redacted failure boundary',async()=>{
   const controller=createNoteControllers({async findOneAndUpdate(){return null;},async exists(){throw Error('private');}});
   const edit=response();await controller.updateUserNote({body:{noteID,content:'Draft',expectedRevision:1}},edit);
   assert.equal(edit.code,500);assert.equal(JSON.stringify(edit.data).includes('private'),false);
+});
+
+test('malformed formatting on create or edit never reaches persistence', async () => {
+  const controller = createNoteControllers({findOneAndUpdate(){assert.fail('must not run');}});
+  const content = 'a😀bc';
+  for (const formatting of [
+    null, {}, [{start:0,end:1}], [{start:0,end:1,bold:false}], [{start:0,end:1,color:'#214F91'}],
+    [{start:0,end:1,color:'red'}], [{start:0,end:1,extra:true,bold:true}],
+    [{start:-1,end:1,bold:true}], [{start:0,end:0,bold:true}], [{start:0,end:6,bold:true}],
+    [{start:0,end:2,bold:true}], [{start:2,end:3,bold:true}],
+    [{start:3,end:5,bold:true},{start:0,end:1,italic:true}],
+    [{start:0,end:3,bold:true},{start:1,end:5,italic:true}],
+    Array(1001).fill({start:0,end:1,bold:true}),
+  ]) {
+    const create = response();
+    await controller.createUserNote({body:{title:'Title',content,formatting}},create);
+    assert.equal(create.code,400);
+    const edit = response();
+    await controller.updateUserNote({body:{noteID,content,formatting}},edit);
+    assert.equal(edit.code,400);
+  }
+});
+
+test('formatted create hashes distinguish styles and preserve unformatted retry compatibility', async () => {
+  const time = 1800000000000;
+  const createKey = `${time}.11111111-1111-4111-8111-111111111111`;
+  const hashes = [];
+  const controller = createNoteControllers({
+    async updateOne(){},
+    async findOneAndUpdate(_filter,{$push}) {
+      hashes.push($push.noteCreates.hash);
+      return {notes:[$push.notes]};
+    },
+  }, () => time);
+  for (const formatting of [
+    undefined, [], [{start:0,end:2,bold:true}], [{start:0,end:1,bold:true},{start:1,end:2,bold:true}],
+    [{start:0,end:2,italic:true}],
+  ]) {
+    const res = response();
+    await controller.createUserNote({body:{title:' Title ', content:'abc',createKey,formatting}},res);
+    assert.equal(res.code,201);
+  }
+  const legacyHash = createHash('sha256').update(JSON.stringify(['Title','abc'])).digest('hex');
+  assert.deepEqual(hashes.slice(0,2),[legacyHash,legacyHash]);
+  assert.notEqual(hashes[2],legacyHash);
+  assert.equal(hashes[2],hashes[3]);
+  assert.notEqual(hashes[2],hashes[4]);
 });

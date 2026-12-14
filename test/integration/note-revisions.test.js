@@ -83,4 +83,47 @@ test('real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes,
   assert.equal((await request(`/notes/deleteNote/${legacyID}`,'DELETE',{expectedRevision:2},cookie)).status,200);
   saved=await UserModel.findById(owner._id);
   assert.equal(saved.notes.length,1);assert.equal(saved.notes[0].title,'Other');assert.equal(saved.notes[0].revision,8);
+
+  // Formatting shares the existing revision and ownership boundary with the original text.
+  const formattedText='$Plain text 😀';
+  const formatting=[{start:0,end:6,bold:true},{start:6,end:14,italic:true,underline:true,color:'#205c49'}];
+  const formattedCreate=await request('/notes/newNote','POST',{title:'Formatting fixture',content:formattedText,formatting},cookie);
+  assert.equal(formattedCreate.status,201);
+  const assertFormatted = record => {
+    assert.equal(record.content,formattedText);
+    assert.deepEqual(record.formatting,formatting);
+    assert.equal(Object.hasOwn(record,'formattingData'),false);
+  };
+  const createdRecord=(await formattedCreate.json()).notes.at(-1);
+  assertFormatted(createdRecord);
+  const formattedID=createdRecord._id;
+  const latest=async()=>(await (await request('/notes/all-notes','GET',undefined,cookie)).json()).userNotes.find(record=>record._id===formattedID);
+  assertFormatted(await latest());
+  const editFormatted=(body,cookieValue=cookie)=>request('/notes/updateNote','PATCH',{noteID:formattedID,...body},cookieValue);
+  assert.equal((await editFormatted({content:formattedText,expectedRevision:0,formatting:[]},otherCookie)).status,404);
+  assert.equal((await editFormatted({content:formattedText,expectedRevision:0})).status,200);
+  assertFormatted(await latest());
+  assert.equal((await editFormatted({content:formattedText,expectedRevision:0,formatting:[]})).status,409);
+  assert.equal((await editFormatted({content:formattedText,expectedRevision:1,formatting:[]})).status,200);
+  assert.equal(Object.hasOwn(await latest(),'formatting'),false);
+  assert.equal((await editFormatted({content:formattedText,expectedRevision:2,formatting})).status,200);
+  assertFormatted(await latest());
+  assert.equal((await editFormatted({content:'$Changed on an old client',expectedRevision:3})).status,200);
+  const cleared=await latest();
+  assert.equal(cleared.content,'$Changed on an old client');
+  assert.equal(Object.hasOwn(cleared,'formatting'),false);
+  assert.equal(cleared.revision,4);
+
+  // Highly escaped text plus the maximum allowed spans exceeds the original JSON limit.
+  const boundedText='\u0001'.repeat(20000);
+  const maxFormatting=Array.from({length:1000},(_,start)=>({
+    start,end:start+1,bold:true,italic:true,underline:true,color:start%2?'#205c49':'#214f91',
+  }));
+  const largeBody={title:'Limit fixture',content:boundedText,formatting:maxFormatting};
+  assert.ok(Buffer.byteLength(JSON.stringify(largeBody))>128*1024);
+  const largeCreate=await request('/notes/newNote','POST',largeBody,cookie);
+  assert.equal(largeCreate.status,201);
+  const largeNote=(await largeCreate.json()).notes.at(-1);
+  assert.equal(largeNote.content,boundedText);
+  assert.deepEqual(largeNote.formatting,maxFormatting);
 });
