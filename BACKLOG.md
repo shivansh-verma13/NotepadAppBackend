@@ -1,5 +1,12 @@
 # Modernization backlog — October 5, 2026
 
+## December 14, 2026 — proposed Notes-to-VideoMeet handoff
+
+The public Notes release is deployed. The signed-in browser check verified creating a note, reopening it after refresh, and removing the disposable note. Loading and password recovery are separate release work, reviewed through the paired PRs; do not report those features as live before production verification. Account recovery is opt-in, via a saved code, because Notes has no verified email addresses.
+
+After the paired Notes release is verified, make **VideoMeet** the only active product for the existing daily job. The first bounded task is call-scoped two-person signaling and reconnect/hang-up cleanup, with a multi-client regression test and synthetic browser verification. See [the scheduler checkpoint](docs/automation/progress.json) and [VideoMeet handoff](docs/automation/VIDEOMEET_HANDOFF.md). The Windows launcher must be synchronized separately. Historical Notes milestones and any unverified database safeguards below are not silently rewritten.
+
+
 ## Explicit conflict comparison checkpoint — October 22, 2026
 
 Explicit conflict comparison now fetches the latest saved note through the existing authenticated read without replacing the library or unsaved draft. The owner reviews selectable title/content/revision, explicitly continues editing against that revision, manually combines changes and separately saves. Read failures/deletion retain the draft, malformed selected responses fail closed, duplicate reads are blocked, close/unmount cancels and session checks reject old-owner responses. A further conflict requires a fresh comparison. No API/schema/dependency/hosting change; existing API-first/UI-second rollout and UI-first rollback still apply.
