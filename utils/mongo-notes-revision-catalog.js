@@ -6,7 +6,7 @@ const revOk = v => Number.isSafeInteger(v) && v >= 0;
 
 // Requires a replica set and two collections in the same database. The owner document is
 // written on every mutation to serialize opt-out, deletion and indexing for that owner.
-export function mongoRevisionCatalog({client, owners, notes}) {
+export function mongoRevisionCatalog({client, owners, notes, vectors, dimensions}) {
   async function tx(work) {
     const session = client.startSession();
     try { return await session.withTransaction(() => work({session})); }
@@ -19,7 +19,10 @@ export function mongoRevisionCatalog({client, owners, notes}) {
       if (enabled && prior?.enabled) return prior.epoch;
       const epoch = randomUUID();
       await owners.updateOne({_id:ownerId},{$set:{epoch,enabled,noteCount:0},$inc:{clock:1}},{...o,upsert:true});
-      if (!enabled) await notes.deleteMany({ownerId},o);
+      if (!enabled) {
+        await notes.deleteMany({ownerId},o);
+        if(vectors) await vectors.deleteMany({ownerId},o);
+      }
       return enabled ? epoch : null;
     });
   }
@@ -44,6 +47,7 @@ export function mongoRevisionCatalog({client, owners, notes}) {
       const _id=key(ownerId,noteId), prior=await notes.findOne({_id,epoch},o);
       if (prior?.deleted||revision<=(prior?.current??-1)) return false;
       if (!prior && !(await owners.updateOne({...ownerFilter,noteCount:{$lt:200}},{$inc:{noteCount:1}},o)).matchedCount) return false;
+      if (vectors) await vectors.deleteMany({ownerId,epoch,noteId},o);
       if (prior?.revisions.length>=20) {
         await notes.updateOne({_id,epoch},{$set:{current:revision}},o);
         return false;
@@ -59,6 +63,7 @@ export function mongoRevisionCatalog({client, owners, notes}) {
       if (!await notes.findOne({_id,epoch},o) && !(await owners.updateOne({...ownerFilter,noteCount:{$lt:200}},{$inc:{noteCount:1}},o)).matchedCount) {
         await owners.updateOne(ownerFilter,{$set:{enabled:false,noteCount:0}},o);
         await notes.deleteMany({ownerId},o);
+        if(vectors) await vectors.deleteMany({ownerId},o);
         return false;
       }
       await notes.updateOne({_id},{$set:{ownerId,epoch,deleted:true},$unset:{current:"",revisions:""}},{...o,upsert:true});
@@ -72,8 +77,27 @@ export function mongoRevisionCatalog({client, owners, notes}) {
     const note=await notes.findOne({_id:key(ownerId,noteId),epoch:owner.epoch,deleted:{$ne:true}});
     return note&&(await active(ownerId))?.epoch===owner.epoch ? note : null;
   }
-  return {setOptIn,record,remove,epoch:async ownerId=>(await active(ownerId))?.epoch??null,
-    state:{allowed:async ownerId=>Boolean(await active(ownerId)),isCurrent:async ({ownerId,noteId,revision})=>{
+  async function indexCurrent({ownerId,epoch,noteId,revision,embed}) {
+    if (!vectors || !Number.isSafeInteger(dimensions) || dimensions < 1 || dimensions > 8192 || typeof embed !== "function") throw Error("Vector index unavailable");
+    const note=await read(ownerId,noteId);
+    const exact=note?.revisions.find(r=>r.revision===revision);
+    if (note?.epoch!==epoch || note?.current!==revision || !exact) return false;
+    const docs=[];
+    for (const chunk of exact.chunks) {
+      const embedding=await embed(chunk.text);
+      if(!Array.isArray(embedding) || embedding.length!==dimensions || !embedding.every(Number.isFinite) || !embedding.some(v=>v!==0)) throw Error("Invalid embedding");
+      docs.push({ownerId,epoch,noteId,revision,chunkId:chunk.chunkId,current:true,embedding});
+    }
+    return mutate(ownerId,epoch,async o=>{
+      const current=await notes.findOne({_id:key(ownerId,noteId),epoch,current:revision},o);
+      if (!current) return false;
+      await vectors.deleteMany({ownerId,epoch,noteId},o);
+      await vectors.insertMany(docs,o);
+      return true;
+    });
+  }
+  return {setOptIn,record,remove,indexCurrent,epoch:async ownerId=>(await active(ownerId))?.epoch??null,
+    state:{allowed:async ownerId=>Boolean(await active(ownerId)),epoch:async ownerId=>(await active(ownerId))?.epoch??null,isCurrent:async ({ownerId,noteId,revision})=>{
       const note=await read(ownerId,noteId);
       return note?.current===revision && note.revisions.some(r=>r.revision===revision);
     }},
