@@ -30,19 +30,52 @@ export function normalizeRecoveryEmail(raw) {
 export function readEmailRecoveryConfig(settings, env = process.env) {
   const from = normalizeRecoveryEmail(env.NOTES_RECOVERY_FROM);
   const provider = env.NOTES_RECOVERY_PROVIDER?.trim() || "resend";
-  if (!["resend", "brevo"].includes(provider)) return null;
-  const key = (provider === "brevo" ? env.NOTES_RECOVERY_BREVO_KEY : env.NOTES_RECOVERY_RESEND_KEY)?.trim();
+  if (!["resend", "brevo", "mailjet"].includes(provider)) return null;
+  const keys = {
+    resend: env.NOTES_RECOVERY_RESEND_KEY,
+    brevo: env.NOTES_RECOVERY_BREVO_KEY,
+    mailjet: env.NOTES_RECOVERY_MAILJET_KEY,
+  };
+  const key = keys[provider]?.trim();
+  const secret = provider === "mailjet" ? env.NOTES_RECOVERY_MAILJET_SECRET?.trim() : undefined;
+  if (provider === "mailjet" && (!secret || key?.includes(":"))) return null;
   let origin;
   try {
     const url = new URL(env.NOTES_RECOVERY_ORIGIN ?? "");
     if (url.origin !== env.NOTES_RECOVERY_ORIGIN || url.protocol !== "https:" || !settings.origins.includes(url.origin)) return null;
     origin = url.origin;
   } catch { return null; }
-  return from && key ? { provider, from, key, origin } : null;
+  return from && key ? { provider, from, key, origin, ...(secret ? { secret } : {}) } : null;
 }
 
 export function createRecoveryMailer(config, fetcher = fetch) {
   return async function send({ to, subject, text }) {
+    if (config.provider === "mailjet") {
+      const r = await fetcher("https://api.mailjet.com/v3.1/send", {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
+        headers: {
+          Authorization: "Basic " + Buffer.from(config.key + ":" + config.secret, "utf8").toString("base64"),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ Messages: [{
+          From: { Email: config.from, Name: "Notes" },
+          To: [{ Email: to }],
+          Subject: subject,
+          TextPart: text,
+          TrackOpens: "disabled",
+          TrackClicks: "disabled",
+        }] }),
+      });
+      let accepted = false;
+      if (r.ok) {
+        const result = await r.json().catch(() => null);
+        accepted = Array.isArray(result?.Messages) && result.Messages.length === 1 && result.Messages[0]?.Status === "success";
+      } else {
+        await r.body?.cancel();
+      }
+      if (!accepted) throw new Error("Recovery message delivery failed");
+      return;
+    }
     const brevo = config.provider === "brevo";
     const endpoint = brevo ? "https://api.brevo.com/v3/smtp/email" : "https://api.resend.com/emails";
     const auth = brevo ? { "api-key": config.key } : { Authorization: "Bearer " + config.key };

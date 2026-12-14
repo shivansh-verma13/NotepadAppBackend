@@ -59,3 +59,42 @@ test("Brevo sends plain text with tracking consent off through the fixed endpoin
   });
   await attempt({ to: "receiver@example.test", subject: "Fixture", text: "Synthetic request" });
 });
+
+test("Mailjet requires both API credentials and does not fall back to another provider", () => {
+  const origin = "https://notes.example.test";
+  const env = {
+    NOTES_RECOVERY_ORIGIN: origin, NOTES_RECOVERY_FROM: "notes@example.test", NOTES_RECOVERY_PROVIDER: "mailjet",
+    NOTES_RECOVERY_RESEND_KEY: "unused", NOTES_RECOVERY_MAILJET_KEY: "fixture-key",
+  };
+  assert.equal(readEmailRecoveryConfig({ origins: [origin] }, env), null);
+  assert.equal(readEmailRecoveryConfig({ origins: [origin] }, { ...env, NOTES_RECOVERY_MAILJET_KEY: "", NOTES_RECOVERY_MAILJET_SECRET: "fixture-secret" }), null);
+  assert.deepEqual(readEmailRecoveryConfig({ origins: [origin] }, { ...env, NOTES_RECOVERY_MAILJET_SECRET: "fixture-secret" }), {
+    origin, provider: "mailjet", from: "notes@example.test", key: "fixture-key", secret: "fixture-secret",
+  });
+});
+
+test("Mailjet posts plain text over HTTPS, disables tracking and checks the per-message result", async () => {
+  const config = { provider: "mailjet", from: "notes@example.test", key: "fixture-key", secret: "fixture-secret" };
+  const message = { to: "receiver@example.test", subject: "Fixture", text: "https://notes.example.test/account/recovery?action=reset#token=sample" };
+  const successes = [new Response(JSON.stringify({ Messages: [{ Status: "success" }] }))];
+  const errors = [
+    new Response(JSON.stringify({ Messages: [{ Status: "error", Errors: ["private details"] }] })),
+    new Response("not json"),
+    new Response("private details", { status: 403 }),
+  ];
+  for (const response of [...successes, ...errors]) {
+    const attempt = createRecoveryMailer(config, async (url, opts) => {
+      assert.equal(url, "https://api.mailjet.com/v3.1/send");
+      assert.equal(opts.redirect, "error");
+      assert.equal(opts.headers.Authorization, "Basic " + Buffer.from("fixture-key:fixture-secret").toString("base64"));
+      assert.deepEqual(JSON.parse(opts.body), { Messages: [{
+        From: { Email: config.from, Name: "Notes" },
+        To: [{ Email: message.to }],
+        Subject: message.subject, TextPart: message.text, TrackOpens: "disabled", TrackClicks: "disabled",
+      }] });
+      return response;
+    });
+    if (successes.includes(response)) await attempt(message);
+    else await assert.rejects(attempt(message), /^Error: Recovery message delivery failed$/);
+  }
+});
