@@ -1,6 +1,6 @@
 # Notes API
 
-Express and MongoDB backend for the [Notes frontend](https://github.com/shivansh-verma13/MERN-NotePadApp-Frontend). It handles sign-in, private notes, and the owner-only Cloudflare research pilot.
+Express and MongoDB API for [Notes](https://github.com/shivansh-verma13/MERN-NotePadApp-Frontend). It handles sign-in, saves notes, and sends approved excerpts to Cloudflare for the owner review account.
 
 [Open Notes](https://nottepaddapp.netlify.app/) · [Render readiness](https://notepadapp.onrender.com/health)
 
@@ -10,10 +10,10 @@ Install Node 22+ and run `npm ci`. Configure `MONGODB_URL`, `JWT_SECRET`, `COOKI
 
 ## Notes and research
 
-- Notes operations live under `/notepad/notes`. Signed cookies identify the owner. Writes require an allowed origin and the `X-Notes-Request: 1` header.
-- Updates and deletes check the saved revision. The create retry key prevents duplicate notes when the client retries an uncertain save.
-- Formatting saves alongside the plain note text. Search and source citations use the original text offsets. Existing notes need no migration.
-- The owner-only AI pilot sends approved questions and excerpts to Cloudflare after a preview and one-use confirmation. Provider credentials stay on the backend.
+- The note routes are under `/notepad/notes`. A signed cookie identifies the account. Writes also require an allowed origin and the `X-Notes-Request: 1` header.
+- Updates and deletes check the note revision. If a create response gets lost, retry with the same key to avoid creating a second note.
+- Notes stores formatting alongside the text. Search and citations still use the original character offsets.
+- The owner review account can send a question and approved excerpts to Cloudflare. Each preview can be approved once. The API keeps the Cloudflare credentials server-side.
 
 ## Checks and deployment
 
