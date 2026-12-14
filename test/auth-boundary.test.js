@@ -35,8 +35,29 @@ test("compressed JSON followed by late trailing bytes does not terminate the API
     outgoing.once("close", resolve);
     outgoing.write(frame);
   });
-  assert.equal((await fetch(`${base}/health`)).status, 503, "API still answers without a database");
+  const health = await fetch(`${base}/health`);
+  assert.equal(health.status, 503, "API still answers without a database");
+  assert.equal(health.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await health.json(), { status: "unavailable" });
   assert.equal((await fetch(`${base}/notepad/user/logout`)).status, 405);
+});
+
+test("health exposes only a valid lowercase Render commit SHA", async t => {
+  const previous = process.env.RENDER_GIT_COMMIT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.RENDER_GIT_COMMIT;
+    else process.env.RENDER_GIT_COMMIT = previous;
+  });
+  const server = createApp(readConfig(env())).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  process.env.RENDER_GIT_COMMIT = "a".repeat(40);
+  assert.deepEqual(await (await fetch(`${base}/health`)).json(), { status: "unavailable", commit: "a".repeat(40) });
+  for (const invalid of ["A".repeat(40), "a".repeat(39), "a".repeat(41)]) {
+    process.env.RENDER_GIT_COMMIT = invalid;
+    assert.deepEqual(await (await fetch(`${base}/health`)).json(), { status: "unavailable" });
+  }
 });
 
 test("configuration fails closed and production cookies are host-only HTTPS", () => {
