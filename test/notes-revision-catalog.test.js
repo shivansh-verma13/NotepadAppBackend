@@ -1,0 +1,31 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createRevisionCatalog} from "../utils/notes-revision-catalog.js";
+const base = {ownerId:"fictional",noteId:"moon-sail",revision:1,updatedAt:"2026-12-14",chunks:[{chunkId:"x",text:"Moon sail is ready."}]};
+const ref = {ownerId:base.ownerId,noteId:base.noteId,revision:base.revision,chunkId:"x"};
+test("opt-in, exact snapshots and delete/opt-out boundaries", ()=>{
+ const c=createRevisionCatalog();
+ assert.equal(c.record(base),false);
+ c.setOptIn(base.ownerId,true);
+ assert.equal(c.record(base),true);
+ assert.equal(c.record({...base,revision:2,chunks:[{chunkId:"x",text:"Moon sail is not ready."}]}),true);
+ assert.equal(c.state.isCurrent(ref),false);
+ assert.equal(c.snapshots.get(ref).text,"Moon sail is ready.");
+ assert.equal(c.snapshots.get({...ref,ownerId:"unrelated"}),null);
+ const snapshot=c.snapshots.get(ref); snapshot.text="mutated";
+ assert.equal(c.snapshots.get(ref).text,"Moon sail is ready.");
+ assert.equal(c.remove(ref),true);
+ assert.equal(c.record({...base,revision:3}),false);
+ assert.equal(c.snapshots.get(ref),null);
+ c.setOptIn(base.ownerId,false);
+ assert.equal(c.state.allowed(base.ownerId),false);
+});
+test("a full catalog never silently evicts a valid citation or calls old content current",()=>{
+ const c=createRevisionCatalog({maxRevisions:1});
+ c.setOptIn(base.ownerId,true);
+ assert.equal(c.record(base),true);
+ assert.equal(c.record({...base,revision:2}),false);
+ assert.equal(c.state.isCurrent(ref),false);
+ assert.equal(c.snapshots.get(ref).text,"Moon sail is ready.");
+ assert.equal(c.snapshots.get({...ref,revision:2}),null);
+});
