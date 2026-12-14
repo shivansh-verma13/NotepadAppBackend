@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { createResearchService, RESEARCH_PREVIEW_LIFETIME_MS } from "../controllers/research-service.js";
-import { verifyToken } from "../utils/token-manager.js";
+import { verifySession } from "../utils/token-manager.js";
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]{43}$/;
 const MAX_ACTIVE = 16;
@@ -40,7 +40,7 @@ export function createResearchRouter(fixtureOptions) {
     res.set("Cache-Control", "no-store");
     next();
   });
-  router.use(verifyToken);
+  router.use(verifySession);
   router.use((_req, res, next) => {
     if (!service.availableFor(res.locals.jwtData.id.toLowerCase())) return sendStatus(res, "disabled");
     next();

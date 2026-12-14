@@ -18,6 +18,8 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   username: { type: String, required: true },
   password: { type: String, required: true },
+  sessionVersion: { type: Number, min: 0, select: false },
+  recoveryDigest: { type: String, select: false },
   notes: [noteSchema],
   noteCreates: [{
     _id: false,

@@ -4,7 +4,7 @@ import { COOKIE_NAME } from "../utils/constants.js";
 import { createToken } from "../utils/token-manager.js";
 
 function issueSession(req, res, user) {
-  res.cookie(COOKIE_NAME, createToken(user.username, user._id.toString(), "7d"), {
+  res.cookie(COOKIE_NAME, createToken(user.username, user._id.toString(), "7d", user.sessionVersion ?? 0), {
     ...req.app.locals.cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
@@ -30,8 +30,8 @@ export const userRegister = async (req, res) => {
 
 export const userLogin = async (req, res) => {
   try {
-    const { username, password } = req.body;
-    const user = await UserModel.findOne({ username }).select("name username password");
+    const { username, password, accountId } = req.body;
+    const user = await UserModel.findOne({ username, ...(accountId ? { _id: accountId } : {}) }).select("name username password +sessionVersion");
     if (!user || !(await compare(password, user.password))) {
       return res.status(401).json({ message: "Incorrect password or username" });
     }
@@ -44,9 +44,7 @@ export const userLogin = async (req, res) => {
 
 export const verifyUser = async (_req, res) => {
   try {
-    const user = await UserModel.findById(res.locals.jwtData.id).select("name");
-    if (!user) return res.status(401).json({ message: "Authentication required" });
-    return res.status(200).json({ message: "Authorized", name: user.name });
+    return res.status(200).json({ message: "Authorized", name: res.locals.sessionName });
   } catch {
     return res.status(500).json({ message: "Unable to verify user" });
   }

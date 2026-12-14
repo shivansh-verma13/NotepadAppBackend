@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { hash } from "bcrypt";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { createApp } from "../../app.js";
+import { readConfig } from "../../utils/config.js";
+import { UserModel } from "../../models/user.js";
+import { connectToDatabase, disconnectFromDatabase } from "../../db/connections.js";
+
+test("password recovery: opt-in, atomic single use, same-username isolation and session revocation", { timeout: 180000 }, async t => {
+  const db = await MongoMemoryServer.create();
+  t.after(() => db.stop());
+  const secret = () => randomBytes(32).toString("hex");
+  process.env.JWT_SECRET = secret();
+  const origin = "http://localhost:3000";
+  const settings = readConfig({ NODE_ENV:"test", MONGODB_URL: db.getUri(), JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
+  await connectToDatabase(settings.mongoUrl);
+  t.after(() => disconnectFromDatabase());
+  const server = createApp(settings).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const request = (path, body, cookie) => fetch("http://127.0.0.1:" + server.address().port + "/notepad/" + path, {
+    method: body ? "POST" : "GET", headers: { Origin: origin, "X-Notes-Request": "1", "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const pass = "a synthetic password";
+  const username = "duplicate-fixture";
+  const password = await hash(pass, 10);
+  const [a,b] = await UserModel.create([{name:"Owner A",username,password},{name:"Owner B",username,password}]);
+  const login = (owner, password) => request("user/login", { username,password,accountId:owner._id.toString() });
+  const cookieOf = response => response.headers.get("set-cookie").split(";")[0];
+  const oldA = cookieOf(await login(a,pass));
+  const oldB = cookieOf(await login(b,pass));
+  assert.equal((await request("user/recovery-code", { password:pass })).status, 401);
+  assert.equal((await request("user/recovery-code", { password:"wrong password" }, oldB)).status, 401);
+  const newlySet = await request("user/recovery-code", { password:pass }, oldB);
+  assert.equal(newlySet.headers.get("cache-control"), "no-store");
+  const {code: oldCode} = await newlySet.json();
+  const {code} = await (await request("user/recovery-code",{password:pass},oldB)).json();
+  assert.ok(code.startsWith(b.id + "."));
+  assert.notEqual(code, oldCode);
+  const raw = await UserModel.collection.findOne({_id:b._id});
+  assert.equal(raw.recoveryDigest, createHash("sha256").update(code).digest("hex"));
+  assert.notEqual(raw.recoveryDigest, code);
+  const newPassword = "synthetic replacement password";
+  assert.equal((await request("user/password-reset",{code:oldCode,newPassword})).status, 400);
+  assert.equal((await request("user/password-reset",{code:a.id + "." + code.split(".")[1],newPassword})).status, 400);
+  const results = await Promise.all([1,2].map(() => request("user/password-reset",{code,newPassword})));
+  assert.deepEqual(results.map(result=>result.status).sort(),[200,400]);
+  const winner = results.find(result=>result.ok);
+  assert.equal(winner.headers.get("cache-control"), "no-store");
+  const replacement = (await winner.json()).code;
+  assert.ok(replacement.startsWith(b.id + "."));
+  assert.notEqual(replacement, code);
+  assert.equal((await request("user/auth",null,oldA)).status, 200);
+  assert.equal((await request("user/auth",null,oldB)).status, 401);
+  assert.equal((await request("notes/all-notes",null,oldB)).status, 401);
+  assert.equal((await request("research/capabilities",null,oldB)).status, 401);
+  assert.equal((await login(b,pass)).status, 401);
+  const signedIn = await login(b,newPassword);
+  assert.equal(signedIn.status, 200);
+  assert.equal((await signedIn.json()).name, "Owner B");
+  assert.equal((await request("user/password-reset",{code,newPassword})).status, 400);
+  for (let i = 0; i < 3; i++) assert.equal((await request("user/password-reset",{code,newPassword})).status, 400);
+  assert.equal((await request("user/password-reset",{code:replacement,newPassword})).status, 429);
+});

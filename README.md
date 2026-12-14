@@ -24,3 +24,7 @@ npm run test:integration
 ```
 
 Integration tests use disposable local MongoDB with synthetic data. Render deploys `master` after CI passes. `GET /health` reports database readiness and, on Render, the running Git commit. The frontend release gate checks that revision and its GitHub CI before Netlify builds a production release.
+
+## Password recovery
+
+Notes accounts have a username but no verified email. A signed-in user can confirm their current password and generate a one-time recovery code. Only its hash is stored; generating another invalidates the prior code. An accepted reset consumes the saved code, returns a replacement once, and invalidates old sessions. A code identifies one exact account even if legacy usernames are duplicated. The part before the dot is the optional account ID used with username and password at sign-in. Accounts that never enrolled cannot use self-service recovery. No email, external provider, or database migration is required.
