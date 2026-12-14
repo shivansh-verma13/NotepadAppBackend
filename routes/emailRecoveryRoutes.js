@@ -29,22 +29,32 @@ export function normalizeRecoveryEmail(raw) {
 
 export function readEmailRecoveryConfig(settings, env = process.env) {
   const from = normalizeRecoveryEmail(env.NOTES_RECOVERY_FROM);
-  const key = env.NOTES_RECOVERY_RESEND_KEY?.trim();
+  const provider = env.NOTES_RECOVERY_PROVIDER?.trim() || "resend";
+  if (!["resend", "brevo"].includes(provider)) return null;
+  const key = (provider === "brevo" ? env.NOTES_RECOVERY_BREVO_KEY : env.NOTES_RECOVERY_RESEND_KEY)?.trim();
   let origin;
   try {
     const url = new URL(env.NOTES_RECOVERY_ORIGIN ?? "");
     if (url.origin !== env.NOTES_RECOVERY_ORIGIN || url.protocol !== "https:" || !settings.origins.includes(url.origin)) return null;
     origin = url.origin;
   } catch { return null; }
-  return from && key ? { from, key, origin } : null;
+  return from && key ? { provider, from, key, origin } : null;
 }
 
 export function createRecoveryMailer(config, fetcher = fetch) {
   return async function send({ to, subject, text }) {
-    const r = await fetcher("https://api.resend.com/emails", {
+    const brevo = config.provider === "brevo";
+    const endpoint = brevo ? "https://api.brevo.com/v3/smtp/email" : "https://api.resend.com/emails";
+    const auth = brevo ? { "api-key": config.key } : { Authorization: "Bearer " + config.key };
+    const message = brevo ? {
+      sender: { name: "Notes", email: config.from },
+      to: [{ email: to, contactPixelTrackingConsent: false }],
+      subject, textContent: text,
+    } : { from: config.from, to: [to], subject, text };
+    const r = await fetcher(endpoint, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
-      headers: { Authorization: "Bearer " + config.key, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: config.from, to: [to], subject, text }),
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify(message),
     });
     // Never include provider output, addresses, or email links in logs/errors.
     await r.body?.cancel();
