@@ -3,6 +3,8 @@ import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
 import { createToken } from "../utils/token-manager.js";
 
+const emailRecoveryCapability = req => req.app?.locals?.emailRecoveryEnabled ? { emailRecoveryEnabled: true } : {};
+
 function issueSession(req, res, user) {
   res.cookie(COOKIE_NAME, createToken(user.username, user._id.toString(), "7d", user.sessionVersion ?? 0), {
     ...req.app.locals.cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -18,7 +20,7 @@ export const userRegister = async (req, res) => {
     const user = new UserModel({ name, username, password: await hash(password, 10) });
     await user.save();
     issueSession(req, res, user);
-    return res.status(201).json({ message: "Created User", userName: user.name });
+    return res.status(201).json({ message: "Created User", userName: user.name, ...emailRecoveryCapability(req) });
   } catch (error) {
     // Only the username constraint represents an unavailable username. Never expose DB details.
     if (error?.code === 11000 && error?.keyPattern?.username === 1 && Object.keys(error.keyPattern).length === 1) {
@@ -36,15 +38,15 @@ export const userLogin = async (req, res) => {
       return res.status(401).json({ message: "Incorrect password or username" });
     }
     issueSession(req, res, user);
-    return res.status(200).json({ message: "User Logged In!", name: user.name });
+    return res.status(200).json({ message: "User Logged In!", name: user.name, ...emailRecoveryCapability(req) });
   } catch {
     return res.status(500).json({ message: "Unable to log in" });
   }
 };
 
-export const verifyUser = async (_req, res) => {
+export const verifyUser = async (req, res) => {
   try {
-    return res.status(200).json({ message: "Authorized", name: res.locals.sessionName });
+    return res.status(200).json({ message: "Authorized", name: res.locals.sessionName, ...emailRecoveryCapability(req) });
   } catch {
     return res.status(500).json({ message: "Unable to verify user" });
   }

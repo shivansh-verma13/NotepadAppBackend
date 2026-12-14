@@ -39,6 +39,7 @@ export async function resetPassword(req, res, next) {
     const replacementCode = value.slice(0, 24) + "." + randomBytes(32).toString("base64url");
     const result = await UserModel.updateOne(filter, {
       $set: { password: await hash(newPassword, 12), recoveryDigest: digest(replacementCode) }, $inc: { sessionVersion: 1 },
+      $unset: { emailReset: 1, pendingRecoveryEmail: 1 },
     });
     if (result.matchedCount !== 1) return resetFailure(res);
     res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions);
