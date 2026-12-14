@@ -9,11 +9,12 @@ test("durable revision catalog: exact citations, concurrent revision order, opt-
   const client=new MongoClient(mongo.getUri());
   t.after(async()=>{await client.close();await mongo.stop();});
   await client.connect();
-  const db=client.db("fictional_ask_my_notes"),owners=db.collection("owners"),notes=db.collection("notes");
+  const db=client.db("fictional_ask_my_notes"),owners=db.collection("owners"),notes=db.collection("notes"),vectors=db.collection("vectors");
   await owners.createIndex({epoch:1});
   await notes.createIndex({ownerId:1,epoch:1});
-  const a=mongoRevisionCatalog({client,owners,notes});
-  const b=mongoRevisionCatalog({client,owners,notes});
+  await vectors.createIndex({ownerId:1,epoch:1,noteId:1});
+  const a=mongoRevisionCatalog({client,owners,notes,vectors,dimensions:2});
+  const b=mongoRevisionCatalog({client,owners,notes,vectors,dimensions:2});
   const ownerId="fictional-owner",noteId="moon-sail",chunkId="launch";
   const epoch=await a.setOptIn(ownerId,true);
   const record=(adapter,revision,text,override={})=>adapter.record({ownerId,noteId,epoch,revision,updatedAt:"2026-12-14",chunks:[{chunkId,text}],...override});
@@ -21,6 +22,9 @@ test("durable revision catalog: exact citations, concurrent revision order, opt-
   assert.equal(await record(a,1,"Plan A"),true);
   await Promise.all([record(a,2,"Plan B"),record(b,3,"Plan C")]);
   assert.equal(await b.state.isCurrent(ref(3)),true);
+  assert.equal(await a.indexCurrent({...ref(1),epoch,embed:async()=>[1,0]}),false);
+  assert.equal(await b.indexCurrent({...ref(3),epoch,embed:async()=>[1,0]}),true);
+  assert.equal(await vectors.countDocuments({ownerId,epoch,noteId,revision:3}),1);
   assert.equal(await a.state.isCurrent(ref(1)),false);
   assert.equal((await b.snapshots.get(ref(1))).text,"Plan A");
   assert.equal(await b.snapshots.get({...ref(1),ownerId:"other"}),null);
@@ -29,6 +33,7 @@ test("durable revision catalog: exact citations, concurrent revision order, opt-
   assert.equal(await b.snapshots.get(ref(1)),null);
   await b.setOptIn(ownerId,false);
   assert.equal(await notes.countDocuments({ownerId}),0);
+  assert.equal(await vectors.countDocuments({ownerId}),0);
   const newEpoch=await a.setOptIn(ownerId,true);
   assert.notEqual(newEpoch,epoch);
   assert.equal(await record(b,5,"Stale enrollment"),false);
