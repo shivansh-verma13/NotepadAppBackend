@@ -1,6 +1,12 @@
 # VideoMeet: first modernization slice
 
-Do not switch the desktop launcher before the Notes loading and recovery release is verified. No Windows schedule was changed by editing these files.
+## Current checkpoint — December 14, 2026
+
+- **Done:** Notes loading and password recovery are deployed. The production smoke checks passed. Delivery to a real recovery inbox has not been verified; do not claim it was. Notes is no longer the modernization target.
+- **Ready in GitHub:** [Backend PR #9](https://github.com/shivansh-verma13/NotepadAppBackend/pull/9) was merged. The [reviewed launcher bundle](https://github.com/shivansh-verma13/NotepadAppBackend/tree/d869db490624a6463f5a0e61d4791884de43f682/docs/automation) pins the three files to sync: `Run-Modernization.ps1`, `workflow.md`, and `progress.json`. The checkpoint selects VideoMeet and the `upgrade/videomeet-v1` branch in both repos.
+- **Pending on Windows:** No local sync or VideoMeet smoke run has been verified. Keep the existing **Daily project modernization** task at **8:00 a.m. Asia/Kolkata**; do not create a second task.
+- **Next action for Codex on Windows:** Find the existing task and its launcher path. Confirm it is idle, pause it, back up the launcher, and replace only the three files above from the pinned revision. Keep credentials, working directory, and run history in place. From the local launcher directory, run `pwsh -File Run-Modernization.ps1 -CheckOnly`, then `pwsh -File Run-Modernization.ps1 -SmokeTest`. Confirm the smoke run targeted both VideoMeet repos on the expected branch before re-enabling the task. If checks fail, report the failure and keep the task paused or restore the backup. Report both check outcomes; do not run an engineering pass, merge, or deploy during the sync.
+- **Next engineering slice after sync:** Fix two-person call signaling and hang-up/reconnect cleanup, then verify with multi-client regression tests and a synthetic two-browser call. No code from that slice is claimed complete here.
 
 ## Scope
 
