@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 const day = 86_400_000;
 const index = "ask_my_notes_vectors";
-const fields = ["ownerId", "current"];
+const fields = ["ownerId", "current", "epoch"];
 
 export function vectorIndex(dimensions) {
   if (!Number.isSafeInteger(dimensions) || dimensions < 1 || dimensions > 8192) throw Error("Invalid dimensions");
@@ -13,9 +13,9 @@ export function vectorIndex(dimensions) {
 }
 
 export function atlasCandidates(collection) {
-  return ({ ownerId, vector }) => collection.aggregate([
-    {$vectorSearch: {index, path:"embedding", queryVector:vector, numCandidates:400, limit:40, filter:{ownerId:{$eq:ownerId}, current:{$eq:true}}}},
-    {$project:{_id:0, ownerId:1,noteId:1,revision:1,chunkId:1, score:{$meta:"vectorSearchScore"}}},
+  return ({ ownerId, vector, epoch }) => collection.aggregate([
+    {$vectorSearch: {index, path:"embedding", queryVector:vector, numCandidates:400, limit:40, filter:{ownerId:{$eq:ownerId}, current:{$eq:true},...(epoch ? {epoch:{$eq:epoch}} : {})}}},
+    {$project:{_id:0, ownerId:1,epoch:1,noteId:1,revision:1,chunkId:1, score:{$meta:"vectorSearchScore"}}},
   ], {maxTimeMS:3000}).toArray();
 }
 
@@ -43,16 +43,18 @@ export function askMyNotes({embed, candidates, state, snapshots, drafts, now = D
     if (typeof query !== "string" || !query.trim() || query.length > 1000) throw Error("Invalid query");
     const vector = await embed(query.trim());
     if (!Array.isArray(vector) || !vector.length || !vector.every(Number.isFinite)) throw Error("Invalid query embedding");
-    const rows = await candidates({ownerId,vector});
+    const epoch = state.epoch ? await state.epoch(ownerId) : null;
+    if (state.epoch && !epoch) return [];
+    const rows = await candidates({ownerId,vector,epoch});
     const hits = [];
     for (const row of rows.slice(0,40)) {
-      if (row.ownerId !== ownerId || !Number.isFinite(row.score) || row.score < 0 || row.score > 1 || !Number.isSafeInteger(row.revision) ||
+      if (row.ownerId !== ownerId || (epoch && row.epoch !== epoch) || !Number.isFinite(row.score) || row.score < 0 || row.score > 1 || !Number.isSafeInteger(row.revision) ||
           !await state.isCurrent({ownerId,noteId:row.noteId,revision:row.revision})) continue;
       const ref = {type:"noteRevision", noteId:row.noteId,revision:row.revision,chunkId:row.chunkId};
       const exact = await source(ownerId,ref);
       if (exact && typeof exact.text === "string" && exact.text.trim()) hits.push({ref,excerpt:exact.text.slice(0,600),score:row.score,updatedAt:exact.updatedAt});
     }
-    return rerank(hits, now(), freshness).slice(0,5);
+    return epoch && await state.epoch(ownerId) !== epoch ? [] : rerank(hits, now(), freshness).slice(0,5);
   }
   return {
     retrieve,
