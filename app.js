@@ -34,7 +34,12 @@ export function createApp(settings, { researchFixture, liveResearch } = {}) {
   app.use("/notepad/research", createResearchRouter(settings.production ? liveResearch : (researchFixture ?? liveResearch)));
   app.get("/health", (_req, res) => {
     const ready = mongoose.connection.readyState === 1;
-    res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+    res.set("Cache-Control", "no-store");
+    const commit = process.env.RENDER_GIT_COMMIT;
+    res.status(ready ? 200 : 503).json({
+      status: ready ? "ready" : "unavailable",
+      ...(typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit) ? { commit } : {}),
+    });
   });
   app.use("/notepad", router);
   app.use((error, _req, res, _next) => {
