@@ -62,7 +62,7 @@ async function serve(t, fixture, production = false) {
     const response = await fetch(base + path, {
       method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: response.status, body: await response.json(), cacheControl: response.headers.get("cache-control") };
+    return { status: response.status, body: response.headers.get("content-type")?.includes("application/json") ? await response.json() : await response.text(), cacheControl: response.headers.get("cache-control") };
   };
 }
 
@@ -103,7 +103,12 @@ test("pilot verifies session, opt-in, current scope, exact citations, deletion a
   assert.equal((await request("citation",{body:ref})).status,403);
 });
 
-test("pilot is unmounted without a fixture and in production even with one", async t=>{
+test("pilot is unmounted without a fixture", async t=>{
   const defaultRequest=await serve(t,undefined);
   assert.equal((await defaultRequest("status")).status,404);
+});
+
+test("production ignores the Ask My Notes fixture", async t=>{
+  const request=await serve(t,fixture(),true);
+  assert.equal((await request("status")).status,404);
 });
