@@ -20,9 +20,9 @@ test("verified-email lifecycle with captured mail and MongoDB", { timeout: 18000
   t.after(() => disconnectFromDatabase());
   const sent = [];
   const deferred = [];
-  let now = Date.now();
+  let now = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 36 * 3_600_000;
   const server = createApp(settings, { emailRecoveryFixture: {
-    config: { origin: emailOrigin }, send: async msg => { sent.push(msg); }, now: () => now, defer: job => deferred.push(job),
+    config: { origin: emailOrigin }, dailyLimit: 3, send: async msg => { sent.push(msg); }, now: () => now, defer: job => deferred.push(job),
   } }).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -88,6 +88,10 @@ test("verified-email lifecycle with captured mail and MongoDB", { timeout: 18000
   await requestLink({ username, email });
   assert.equal(sent.length, 3);
   const reset = linkFrom(sent[2]);
+  // Shared with enrollment; the cap cannot reveal whether a mailbox matches on reset.
+  assert.deepEqual(await requestLink({ username, email }), unknownMessage);
+  assert.equal((await emailCall("enroll", { email: "other@example.test", password: oldPassword }, cookie)).status, 503);
+  assert.equal(sent.length, 3);
   const replies = await Promise.all([1, 2].map(() => emailCall("confirm-reset", { token: reset, newPassword })));
   assert.deepEqual(replies.map(result => result.status).sort(), [200, 400]);
   assert.equal((await emailCall("confirm-reset", { token: reset, newPassword })).status, 400);
