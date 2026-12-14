@@ -4,7 +4,7 @@ export function createMeetingNoteReceiver({authorize, createOnce, notesOrigin}) 
   const origin = new URL(notesOrigin);
   if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('INVALID_NOTES_ORIGIN');
   return async function createMeetingNote(payload, transport) {
-    const actor = await authorize(transport);
+    const actor = await authorize(transport, payload);
     if (!actor?.ownerId || actor.scope !== 'notes:meeting:create') throw new Error('AUTH_REQUIRED');
     const {proposalId,title,body,sources} = payload ?? {};
     if (typeof proposalId !== 'string' || proposalId.length < 8 || !ref.test(proposalId) || transport.idempotencyKey !== 'meeting-note:v1:'+proposalId ||
