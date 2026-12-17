@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Private Notes rehearsal</title><script type="module" src="/rehearsal/popup.js"></script></head>
+<body><main>
+<h1>Private Notes rehearsal</h1>
+<p>No real accounts or meeting data. Signing in never saves a recap.</p>
+<p id="status" role="status" aria-live="polite"></p>
+<form id="sign-in" hidden>
+<label>Fictional Notes account <select name="username"><option>fictional-notes-alpha</option><option>fictional-notes-beta</option></select></label>
+<label>Notes password <input required minlength="12" name="password" type="password" autocomplete="off"></label>
+<button type="submit" value="login">Sign in to Notes</button>
+<button type="submit" value="register">Create fictional Notes account</button>
+</form>
+<section id="review" hidden><h2 id="account"></h2><pre id="recap"></pre>
+<button type="button" id="save">Save this recap to Notes</button>
+<button type="button" id="decline">Leave in VideoMeet</button></section>
+<button type="button" id="logout" hidden>Sign out of Notes</button>
+<p><a id="saved" hidden>See saved Notes</a></p>
+<pre id="library"></pre>
+</main></body></html>
