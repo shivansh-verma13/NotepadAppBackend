@@ -3,6 +3,7 @@ const originalOpener=window.opener;
 const status=document.getElementById("status"), login=document.getElementById("sign-in");
 const review=document.getElementById("review"), logout=document.getElementById("logout");
 const saved=document.getElementById("saved");
+const noteId=/^[a-f0-9]{24}$/;
 let proof, busy=false;
 const update=text=>{status.textContent=text;};
 async function request(path,body){
@@ -19,13 +20,22 @@ async function preview(){
   login.hidden=true;review.hidden=false;logout.hidden=true;
   document.getElementById("account").textContent="Notes account: "+data.notesAccount;
   document.getElementById("recap").textContent=data.draft.title+"\n\n"+data.draft.body;
-  update("No note has been saved. Review before choosing.");
+  update("Review this recap before choosing Save or Leave in VideoMeet.");
 }
 async function library(){
   const {code,data}=await request("/notes/all-notes");
   if(code!==200){login.hidden=false;logout.hidden=true;update("Sign in to view the fictional Notes library.");return;}
-  update("Fictional Notes library");login.hidden=true;logout.hidden=false;
-  document.getElementById("library").textContent=data.userNotes.map(row=>row.title+"\n"+row.content).join("\n\n");
+  login.hidden=true;logout.hidden=false;
+  const output=document.getElementById("library");
+  const query=new URL(location.href).searchParams.getAll("note");
+  if(query.length){
+    const note=query.length===1&&noteId.test(query[0])&&data.userNotes.find(row=>row._id===query[0]);
+    update(note?"Saved recap":"This note is not available in this Notes account.");
+    output.textContent=note?note.title+"\n"+note.content:"";
+    return;
+  }
+  update("Fictional Notes library");
+  output.textContent=data.userNotes.map(row=>row.title+"\n"+row.content).join("\n\n");
 }
 login.addEventListener("submit",async event=>{
   event.preventDefault();
@@ -53,7 +63,10 @@ for(const [button,operation] of [["save","confirm"],["decline","decline"]]){
       const {code,data}=await request("/notes-export/"+operation,{proof,...(operation==="confirm"?{consent:"save-this-recap"}:{})});
       if(code!==200||(operation==="decline"&&data?.declined!==true)){update(code===410?"This recap is no longer available.":"Notes did not confirm the request.");return;}
       proof=undefined;review.hidden=true;
-      if(operation==="confirm"){saved.href="/notes";saved.hidden=false;update("Saved to the separate fictional Notes account.");tell("saved");}
+      if(operation==="confirm"){
+        saved.href=typeof data?.noteId==="string"&&noteId.test(data.noteId)?"/notes?note="+data.noteId:"/notes";
+        saved.hidden=false;update("Saved to the separate fictional Notes account.");tell("saved");
+      }
       else{update("Left in VideoMeet. Nothing was saved.");tell("declined");}
     }catch{update("Notes could not complete the request. Try again.");}finally{busy=false;}
   });
