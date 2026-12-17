@@ -13,7 +13,8 @@ import {requestBoundary} from "../../utils/request-boundary.js";
 import {createMongoExportRequests,createNotesExportConsent} from "../../meeting-note/export-consent.js";
 import {createNotesExportRouter} from "../../meeting-note/export-consent-route.js";
 import {createMongoMeetingNoteWriter} from "../../meeting-note/mongo-writer.js";
-import {aliases,browserGate,database,hostedBoundary,notesOrigin,rehearsalConfig} from "./policy.mjs";
+import {aliases,database,hostedBoundary,notesOrigin,rehearsalConfig} from "./policy.mjs";
+import {mountAdmission} from "./admission.mjs";
 import {mountPrepare,readVideoApproval} from "./transport.mjs";
 
 export async function createRehearsal(config,db,{now=Date.now,fetcher=fetch}={}){
@@ -84,7 +85,8 @@ export async function createRehearsal(config,db,{now=Date.now,fetcher=fetch}={})
       finally{capability.delete(session);}
     },
   });
-  app.use(browserGate(config.browserKey));
+  mountAdmission(app,{key:config.browserKey,deadline:config.deadline,now,
+    limiter:createAuthLimiter({limit:20,windowMs:60_000})});
   app.use((_req,res,next)=>{
     res.set("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     next();

@@ -100,3 +100,62 @@ test("a one-off Notes proof cannot outlast the shared rehearsal window",async()=
   current=cap;
   await assert.rejects(service.start({},"fictional-proposal"),/EXPORT_UNAVAILABLE/);
 });
+
+test("same-window admission binds an HttpOnly cookie to the exact host and never substitutes for Notes login",async t=>{
+  const {mountAdmission}=await import("../staging/notes-review/admission.mjs");
+  const key=secret(),deadline=now+20_000;
+  let tick=now;
+  const app=express();
+  app.use(hostedBoundary(deadline,()=>tick));
+  mountAdmission(app,{key,deadline,now:()=>tick});
+  app.get("/export/meeting",(_req,res)=>res.send("Normal Notes sign-in still required"));
+  app.post("/notepad/notes-export/confirm",(_req,res)=>res.sendStatus(401));
+  const server=app.listen(0,"127.0.0.1");
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  await once(server,"listening");
+  function send(path,{method="GET",data,headers={}}={}){
+    return new Promise((resolve,reject)=>{
+      const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method,headers:{
+        Host:new URL(notesOrigin).host,"X-Forwarded-Proto":"https",
+        ...(data&&{"Content-Type":"application/x-www-form-urlencoded","Content-Length":Buffer.byteLength(data)}),...headers
+      }},resp=>{
+        let body="";resp.on("data",chunk=>body+=chunk);resp.on("end",()=>resolve({code:resp.statusCode,headers:resp.headers,body}));
+      });
+      req.on("error",reject);req.end(data);
+    });
+  }
+  const protectedPage=await send("/export/meeting",{headers:{Authorization:"Basic invalid"}});
+  assert.equal(protectedPage.code,303);
+  assert.equal(protectedPage.headers.location,"/rehearsal/admission");
+  assert.equal(protectedPage.headers["www-authenticate"],undefined);
+  const formPage=await send("/rehearsal/admission");
+  assert.match(formPage.body,/<input name="code" type="password"/);
+  assert.doesNotMatch(formPage.body,/<script|target=|<iframe/i);
+  assert.ok(!formPage.body.includes(key));
+  assert.equal(formPage.headers["cache-control"],"no-store");
+  assert.equal((await send("/rehearsal/admission?next=https://elsewhere.invalid")).code,404);
+  const submit=(data,headers={})=>send("/rehearsal/admission",{method:"POST",data,headers:{Origin:notesOrigin,...headers}});
+  assert.equal((await submit("code="+key,{Origin:videoOrigin})).code,403);
+  assert.equal((await submit("code="+key,{Host:"notepadapp.onrender.com"})).code,404);
+  const rejected=await submit("code="+secret());
+  assert.equal(rejected.code,401);
+  assert.equal(rejected.headers["set-cookie"],undefined);
+  const admitted=await submit("code="+key);
+  assert.equal(admitted.code,303);
+  assert.equal(admitted.headers.location,"/export/meeting");
+  const setCookie=admitted.headers["set-cookie"][0];
+  assert.match(setCookie,/^__Host-notes_review_admission=/);
+  assert.match(setCookie,/; Path=\//);
+  assert.match(setCookie,/; HttpOnly/);
+  assert.match(setCookie,/; Secure/);
+  assert.match(setCookie,/; SameSite=Lax/);
+  assert.doesNotMatch(setCookie,/Domain=/);
+  assert.ok(!setCookie.includes(key));
+  const Cookie=setCookie.split(";")[0];
+  assert.equal((await send("/export/meeting",{headers:{Cookie}})).body,"Normal Notes sign-in still required");
+  assert.equal((await send("/notepad/notes-export/confirm",{method:"POST",headers:{Cookie}})).code,401);
+  const tampered=Cookie.replace(/[^.]+$/,"0".repeat(43));
+  assert.equal((await send("/export/meeting",{headers:{Cookie:tampered}})).code,303);
+  tick=deadline;
+  assert.equal((await send("/export/meeting",{headers:{Cookie}})).code,404);
+});

@@ -67,3 +67,17 @@ or model functionality is mounted. Local tests validate launch guard/protocol,
 not hosted service identity or actual Atlas auth/storage. Do not report success
 until both named HTTPS origins, actual Notes login/receipt persistence and
 post-expiry denial have been verified.
+
+### Browser unlock fallback
+
+If Chrome does not display an HTTP Basic prompt, open the private receiver's
+`/export/meeting` or `/rehearsal/admission` directly in the same Windows
+Chrome profile. Enter the private browser key into the same-origin password
+form, never as a URL or chat message. The form issues a host-only Secure
+HttpOnly SameSite=Lax cookie for at most 30 minutes and never beyond the
+rehearsal deadline. This is only private site admission, not a Notes login.
+Return to VideoMeet to open the export popup from its original opener. If the
+popup itself requests unlock, use the same window: the form redirects within
+the receiver origin and does not replace the opener or change the existing
+one-time proof handshake. Existing signed internal prepare and health are
+unchanged.
