@@ -11,10 +11,18 @@ import {createNotesExportConsent} from "../meeting-note/export-consent.js";
 const now=Date.UTC(2026,11,17);
 const secret=()=>randomBytes(32).toString("hex");
 const sha=value=>createHash("sha256").update(value).digest("hex");
+const fixtureAtlasHost="fixture.example.mongodb.net";
+function fixtureMongoUrl(){
+  // Parser-only test. Generate throwaway authentication data in memory; never connect.
+  const url=new URL("mongodb+srv://"+fixtureAtlasHost+"/"+database);
+  url.username="fixture";
+  url.password=secret();
+  return url.href;
+}
 const good=()=>({NOTES_REVIEW_ENABLED:"true",RENDER_SERVICE_NAME:"videomeet-notes-rehearsal",RENDER_EXTERNAL_URL:notesOrigin,
   NOTES_REVIEW_SERVICE_ID:"srv-abcdefghijklmnop",RENDER_SERVICE_ID:"srv-abcdefghijklmnop",
-  NOTES_REVIEW_EXPIRES_AT:String(now+9000),NOTES_REVIEW_ATLAS_HOST:"fixture.example.mongodb.net",
-  NOTES_REVIEW_MONGO_URL:"mongodb+srv://fixture:unused@fixture.example.mongodb.net/"+database,
+  NOTES_REVIEW_EXPIRES_AT:String(now+9000),NOTES_REVIEW_ATLAS_HOST:fixtureAtlasHost,
+  NOTES_REVIEW_MONGO_URL:fixtureMongoUrl(),
   NOTES_REVIEW_PREPARE_KEY:secret(),NOTES_REVIEW_READ_KEY:secret(),NOTES_REVIEW_BROWSER_KEY:secret(),
   JWT_SECRET:secret(),COOKIE_SECRET:secret()});
 test("the staging launcher refuses missing enablement, wrong service identity, unsafe Mongo, key reuse and expiry",()=>{
