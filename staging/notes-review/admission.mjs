@@ -35,7 +35,7 @@ export function mountAdmission(app,{key,deadline,now=Date.now,limiter=(_req,_res
   }
   const security=(_req,res,next)=>{
     // The form never embeds the key or any proof, has no script, and cannot be framed.
-    res.set({"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+    res.set({"Cache-Control":"no-store","Referrer-Policy":"same-origin","X-Frame-Options":"DENY",
       "Content-Security-Policy":"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
     next();
   };

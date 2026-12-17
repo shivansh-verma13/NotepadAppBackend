@@ -133,6 +133,7 @@ test("same-window admission binds an HttpOnly cookie to the exact host and never
   assert.doesNotMatch(formPage.body,/<script|target=|<iframe/i);
   assert.ok(!formPage.body.includes(key));
   assert.equal(formPage.headers["cache-control"],"no-store");
+  assert.equal(formPage.headers["referrer-policy"],"same-origin");
   assert.equal((await send("/rehearsal/admission?next=https://elsewhere.invalid")).code,404);
   const submit=(data,headers={})=>send("/rehearsal/admission",{method:"POST",data,headers:{Origin:notesOrigin,...headers}});
   assert.equal((await submit("code="+key,{Origin:videoOrigin})).code,403);
