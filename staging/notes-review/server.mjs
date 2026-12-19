@@ -16,13 +16,15 @@ import {createMongoMeetingNoteWriter} from "../../meeting-note/mongo-writer.js";
 import {aliases,database,hostedBoundary,notesOrigin,rehearsalConfig} from "./policy.mjs";
 import {mountAdmission} from "./admission.mjs";
 import {mountPrepare,readVideoApproval} from "./transport.mjs";
+import {createHandoffTickets,mountTabIntake,mountTabClaim} from "./tab-handoff.mjs";
 
 export async function createRehearsal(config,db,{now=Date.now,fetcher=fetch}={}){
   if(db.databaseName!==database || now()>=config.deadline)throw new Error("Isolated Notes database required");
   const users=db.collection("users");
   const replays=db.collection("meeting_export_replays");
   const scopes=db.collection("meeting_export_scopes");
-  const requests=createMongoExportRequests(db.collection("meeting_export_requests"));
+  const requestRows=db.collection("meeting_export_requests");
+  const requests=createMongoExportRequests(requestRows);
   // Exact named collections only. A missing collection may be implicitly
   // created by createIndex under the restricted role. Never enumerate.
   for (const [name,createIndex] of [
@@ -85,6 +87,14 @@ export async function createRehearsal(config,db,{now=Date.now,fetcher=fetch}={})
       finally{capability.delete(session);}
     },
   });
+  const activeTabTickets=createHandoffTickets({deadline:config.deadline,now,async lookupPending(_id,current){
+    const row=await requestRows.findOne({_id,state:"pending",expiresAt:{$gt:new Date(current)},ownerId:{$exists:false}},
+      {projection:{expiresAt:1},maxTimeMS:2000});
+    return row?.expiresAt?.getTime();
+  }});
+  mountTabIntake(app,{videoOrigin:"https://videomeet-ai-staging.onrender.com",tickets:activeTabTickets,now,
+    formParser:express.urlencoded({limit:"192b",extended:false,parameterLimit:1}),
+    limiter:createAuthLimiter({limit:24,windowMs:60_000})});
   mountAdmission(app,{key:config.browserKey,deadline:config.deadline,now,
     limiter:createAuthLimiter({limit:20,windowMs:60_000})});
   app.use((_req,res,next)=>{
@@ -100,6 +110,7 @@ export async function createRehearsal(config,db,{now=Date.now,fetcher=fetch}={})
   const alias=(req,res,next)=>aliases.includes(req.body?.username)&&!req.body?.accountId&&typeof req.body?.password==="string"&&req.body.password.length>=12?next():res.sendStatus(403);
   const fictionalSession=(req,res,next)=>verifySession(req,res,error=>error?next(error):
     aliases.includes(res.locals.jwtData?.username)?next():res.sendStatus(403));
+  mountTabClaim(app,{notesOrigin,tickets:activeTabTickets,authenticate:fictionalSession});
   app.post("/notepad/user/register",limiter,alias,(req,_res,next)=>{req.body.name=req.body.username;next();},
     validate(registerValidator),userRegister);
   app.post("/notepad/user/login",limiter,alias,validate(loginValidator),userLogin);
