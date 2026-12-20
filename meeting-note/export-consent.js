@@ -59,14 +59,16 @@ export function createNotesExportConsent({requests,resolveVideoSession,resolveNo
     return draft;
   }
 
-  async function start(videoSession,proposalId) {
+  async function start(videoSession,proposalId,{expiresAt:externalDeadline=Infinity}={}) {
     const actor=await resolveVideoSession(videoSession);
     if(typeof actor?.userId!=="string"||!safeRef.test(actor.userId))throw new Error("VIDEOMEET_SIGN_IN_REQUIRED");
     const draft=await currentDraft(actor.userId,proposalId);
     const proof=randomBytes(32).toString("base64url");
     const issuedAt=now();
-    if(issuedAt>=deadline)throw new Error("EXPORT_UNAVAILABLE");
-    const expiresAt=new Date(Math.min(issuedAt+lifetimeMs,deadline));
+    if(issuedAt>=deadline ||
+        (externalDeadline!==Infinity&&(!Number.isSafeInteger(externalDeadline)||externalDeadline<=issuedAt)))
+      throw new Error("EXPORT_UNAVAILABLE");
+    const expiresAt=new Date(Math.min(issuedAt+lifetimeMs,deadline,externalDeadline));
     const key="meeting-note:v1:"+hash(JSON.stringify([actor.userId,proposalId]));
     await requests.create({_id:proofId(proof),expiresAt,key,digest:hash(JSON.stringify(draft)),
       videoUserId:actor.userId,proposalId,state:"pending"});
