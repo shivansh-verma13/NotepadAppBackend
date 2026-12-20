@@ -76,13 +76,15 @@ export async function createRehearsal(config,db,{now=Date.now,fetcher=fetch}={})
       try{await replays.insertOne({_id,expiresAt},{writeConcern:{w:"majority"}});return true;}
       catch(error){if(error?.code===11000)return false;throw error;}
     },
-    async prepare({owner,proposalId,recap}){
+    async prepare({owner,proposalId,recap,senderDeadline}){
       if(!active())return null;
+      const proofDeadline=Math.min(config.deadline,senderDeadline??config.deadline);
+      if(proofDeadline<=now())return null;
       await scopes.updateOne({_id:keyFor(owner,proposalId)},{
-        $setOnInsert:{recap},$max:{expiresAt:new Date(Math.min(config.deadline,now()+300_000))},
+        $setOnInsert:{recap},$max:{expiresAt:new Date(Math.min(proofDeadline,now()+300_000))},
       },{upsert:true,writeConcern:{w:"majority"}});
       const session={};capability.set(session,owner);
-      try{return await consent.start(session,proposalId);}
+      try{return await consent.start(session,proposalId,{expiresAt:proofDeadline});}
       catch(error){if(error?.message==="EXPORT_UNAVAILABLE")return null;throw error;}
       finally{capability.delete(session);}
     },
