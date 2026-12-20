@@ -1,4 +1,5 @@
 import "dotenv/config";
+import {openPublicNotesExport} from "./meeting-note/public-notes-runtime.mjs";
 import { loadCloudflareResearch } from "./controllers/cloudflare-research.js";
 import { createApp } from "./app.js";
 import { readConfig } from "./utils/config.js";
@@ -8,7 +9,10 @@ async function startServer() {
   const settings = readConfig();
   await connectToDatabase(settings.mongoUrl);
   const liveResearch = await loadCloudflareResearch();
-  const server = createApp(settings, { liveResearch }).listen(settings.port, () => console.log("Notes API ready"));
+  let publicNotesExport;
+  try { publicNotesExport = await openPublicNotesExport(settings); }
+  catch { console.warn("Meeting export unavailable"); }
+  const server = createApp(settings, { liveResearch, publicNotesExport }).listen(settings.port, () => console.log("Notes API ready"));
   server.on("error", async () => {
     console.error("Notes API could not listen");
     await disconnectFromDatabase();
