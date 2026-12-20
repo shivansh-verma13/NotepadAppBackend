@@ -29,7 +29,7 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   }
   const authLimiter = createAuthLimiter(settings.authLimit);
   app.post(["/notepad/user/login", "/notepad/user/register"], authLimiter);
-  for (const path of ["/notepad/user/recovery-code", "/notepad/user/password-reset"]) {
+  for (const path of ["/notepad/user/recovery-code", "/notepad/user/password-reset", "/notepad/user/delete-account"]) {
     app.post(path, createAuthLimiter({ ...settings.authLimit, limit: 8 }));
   }
   const noteBody = express.json({ limit: "256kb" });

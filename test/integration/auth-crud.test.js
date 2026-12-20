@@ -119,4 +119,22 @@ test("real local MongoDB: register, cookie auth, owner-scoped CRUD, reconnect, l
   const competing = await Promise.all(["A", "B"].map(title => request("/notes/newNote", "POST", { title, content: "Concurrent synthetic note" }, loginCookie)));
   assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);
   assert.equal((await UserModel.findOne({ username: "synthetic-owner" })).notes.length, 200);
+
+  const deleteBody = { password, confirmDelete: true };
+  assert.equal((await request("/user/delete-account", "POST", deleteBody)).status, 401);
+  assert.equal((await fetch(base + "/notepad/user/delete-account", {
+    method: "POST", headers: { Cookie: loginCookie, "Content-Type": "application/json" },
+    body: JSON.stringify(deleteBody),
+  })).status, 403);
+  assert.equal((await request("/user/delete-account", "POST", { password }, loginCookie)).status, 400);
+  assert.equal((await request("/user/delete-account", "POST", { ...deleteBody, username: "synthetic-other" }, loginCookie)).status, 400);
+  assert.equal((await request("/user/delete-account", "POST", { ...deleteBody, password: "incorrect" }, loginCookie)).status, 403);
+  assert.equal((await UserModel.findOne({ username: "synthetic-owner" })).notes.length, 200);
+  const deleted = await request("/user/delete-account", "POST", deleteBody, loginCookie);
+  assert.equal(deleted.status, 204);
+  assert.match(deleted.headers.get("set-cookie"), /Expires=Thu, 01 Jan 1970/);
+  assert.equal(await UserModel.findOne({ username: "synthetic-owner" }), null);
+  assert.equal((await request("/user/auth", "GET", undefined, loginCookie)).status, 401);
+  assert.equal((await request("/user/auth", "GET", undefined, otherCookie)).status, 200);
+  assert.equal(await UserModel.countDocuments({ username: "synthetic-other" }), 1);
 });
