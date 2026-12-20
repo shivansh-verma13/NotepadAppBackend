@@ -57,3 +57,34 @@ export const userLogout = (req, res) => {
   res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions);
   return res.status(200).json({ message: "User logged out" });
 };
+
+export const deleteOwnAccount = async (req, res, next) => {
+  const { password, confirmDelete } = req.body ?? {};
+  if (confirmDelete !== true || typeof password !== "string" ||
+      password.length < 6 || Buffer.byteLength(password) > 72 ||
+      Object.keys(req.body).length !== 2) {
+    return res.status(400).json({ message: "Password and account deletion confirmation are required" });
+  }
+
+  try {
+    const { id, sessionVersion = 0 } = res.locals.jwtData;
+    const user = await UserModel.findById(id).select("password +sessionVersion").lean();
+    if (!user || sessionVersion !== (user.sessionVersion ?? 0) ||
+        !await compare(password, user.password)) {
+      return res.status(403).json({ message: "Could not verify account credentials" });
+    }
+
+    // The account owns embedded notes and create receipts. Match the verified
+    // password and session version so a concurrent password reset wins.
+    const versionFilter = sessionVersion === 0
+      ? { $or: [{ sessionVersion: 0 }, { sessionVersion: { $exists: false } }] }
+      : { sessionVersion };
+    const result = await UserModel.deleteOne({ _id: id, password: user.password, ...versionFilter });
+    if (result.deletedCount !== 1) {
+      return res.status(409).json({ message: "Account changed. Sign in and try again." });
+    }
+    return res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions).sendStatus(204);
+  } catch (error) {
+    return next(error);
+  }
+};
