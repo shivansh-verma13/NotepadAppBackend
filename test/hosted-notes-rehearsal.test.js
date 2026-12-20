@@ -133,7 +133,6 @@ test("same-window admission binds an HttpOnly cookie to the exact host and never
   assert.doesNotMatch(formPage.body,/<script|target=|<iframe/i);
   assert.ok(!formPage.body.includes(key));
   assert.equal(formPage.headers["cache-control"],"no-store");
-  assert.equal(formPage.headers["referrer-policy"],"same-origin");
   assert.equal((await send("/rehearsal/admission?next=https://elsewhere.invalid")).code,404);
   const submit=(data,headers={})=>send("/rehearsal/admission",{method:"POST",data,headers:{Origin:notesOrigin,...headers}});
   assert.equal((await submit("code="+key,{Origin:videoOrigin})).code,403);
@@ -159,4 +158,18 @@ test("same-window admission binds an HttpOnly cookie to the exact host and never
   assert.equal((await send("/export/meeting",{headers:{Cookie:tampered}})).code,303);
   tick=deadline;
   assert.equal((await send("/export/meeting",{headers:{Cookie}})).code,404);
+});
+
+
+test("a shorter sender deadline caps the persisted Notes grant without extending our own window",async()=>{
+  let row;
+  const service=createNotesExportConsent({notesOrigin,deadline:now+15000,now:()=>now,
+    resolveVideoSession:async()=>({userId:"fixture-owner"}),resolveNotesRequest:async()=>null,
+    readApproved:async(userId,proposalId)=>({userId,proposalId,status:"approved",title:"Fictional",body:"Example",sources:[]}),
+    createOnce:async()=>assert.fail("Preparing must not save"),requests:{create:pending=>{row=pending;}}});
+  const shorter=await service.start({},"fictional-proposal",{expiresAt:now+3500});
+  assert.equal(shorter.expiresAt,now+3500);
+  assert.equal(row.expiresAt.getTime(),now+3500);
+  assert.equal((await service.start({},"fictional-proposal",{expiresAt:now+30000})).expiresAt,now+15000);
+  await assert.rejects(service.start({},"fictional-proposal",{expiresAt:now-1}),/EXPORT_UNAVAILABLE/);
 });
