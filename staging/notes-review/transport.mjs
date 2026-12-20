@@ -28,12 +28,22 @@ export function mountPrepare(app,{key,consume,prepare,deadline,now=Date.now}){
       for await(const part of req){size+=part.length;if(size>1024)return res.sendStatus(413);parts.push(part);}
       const raw=Buffer.concat(parts);
       if(sha(raw)!==match[2])return res.sendStatus(403);
-      let payload;
-      try{payload=validated(JSON.parse(raw.toString("utf8")));}catch{return res.sendStatus(400);}
+      let payload,senderDeadline;
+      try{
+        const parsed=JSON.parse(raw.toString("utf8"));
+        if(!parsed||Array.isArray(parsed)||typeof parsed!=="object")return res.sendStatus(400);
+        const {senderDeadline:bound,...scope}=parsed;
+        payload=validated(scope);
+        if(bound!==undefined){
+          const current=now();
+          if(!Number.isSafeInteger(bound)||bound<=current||bound>current+600000)return res.sendStatus(400);
+          senderDeadline=bound;
+        }
+      }catch{return res.sendStatus(400);}
       if(!payload)return res.sendStatus(400);
       if(Math.abs(time-now())>=4000||now()>=deadline||
           !await consume(sha("notes-review/prepare/"+match[1]),new Date(time+4000)))return res.sendStatus(403);
-      const result=await prepare(payload);
+      const result=await prepare(senderDeadline===undefined?payload:{...payload,senderDeadline});
       return result&&now()<deadline?res.json(result):res.sendStatus(404);
     }catch{return res.sendStatus(503);}
   });
