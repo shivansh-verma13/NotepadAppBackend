@@ -8,6 +8,7 @@ import mongoose from "mongoose";
 import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createAuthLimiter } from "./utils/auth-limiter.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
+import { createQaCleanupRouter } from "./routes/qa-cleanup.js";
 
 export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport } = {}) {
   const app = express();
@@ -36,6 +37,9 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   app.patch("/notepad/notes/updateNote", noteBody);
   app.use(express.json({ limit: "128kb" }));
   app.use(cookieParser(settings.cookieSecret));
+  if (process.env.NOTES_QA_CLEANUP_ENABLED === "true") {
+    app.use("/notepad/qa-cleanup", createQaCleanupRouter());
+  }
   app.use("/notepad/research", createResearchRouter(settings.production ? liveResearch : (researchFixture ?? liveResearch)));
   app.get("/health", (_req, res) => {
     const ready = mongoose.connection.readyState === 1;
