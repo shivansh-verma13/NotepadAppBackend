@@ -9,10 +9,11 @@ import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createAuthLimiter } from "./utils/auth-limiter.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
 
-export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture } = {}) {
+export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
+  if (publicNotesExport) app.use(publicNotesExport.internal);
   app.use("/notepad", proxyBoundary(settings.proxySecret));
   app.use(requestBoundary(settings.origins));
   app.use(cors({
@@ -48,6 +49,7 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   const emailRecovery = createEmailRecoveryRouter(settings, settings.production ? undefined : emailRecoveryFixture);
   app.locals.emailRecoveryEnabled = emailRecovery.emailRecoveryEnabled;
   app.use("/notepad/user/email-recovery", emailRecovery);
+  if (publicNotesExport) app.use("/notepad/notes-export", publicNotesExport.browser);
   app.use("/notepad", router);
   app.use((error, _req, res, _next) => {
     const status = error.type === "entity.too.large" ? 413 : error.type === "entity.parse.failed" ? 400 : 500;
