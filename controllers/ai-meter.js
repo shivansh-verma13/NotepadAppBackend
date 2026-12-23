@@ -45,9 +45,10 @@ export function createMeter({ adapter, quota, owner, feature, timeoutMs = CALL_T
     },
     get claim() { return claim; },
     get neurons() { return claim ? cost() : 0; },
-    async settle() {
-      // A request that ended in a refusal does not count against the person either.
-      await claim?.settle(cost(), { refund: rejected });
+    async settle({ failed = false } = {}) {
+      // A request that ended without an answer does not count against the person either.
+      // What it cost still counts towards their share, so failing is not free to repeat.
+      await claim?.settle(cost(), { refund: rejected || failed });
     },
   };
 }

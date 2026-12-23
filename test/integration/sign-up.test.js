@@ -40,7 +40,9 @@ for (const [where, place] of PLACES) test(`library character limit, account cap 
   await register("cap-b");
   const together = await Promise.all(["c", "d", "e", "f", "g", "h"].map(name => signUp(`cap-${name}`)));
   assert.ok(together.filter(response => response.status === 201).length <= 1);
-  assert.ok(together.every(response => response.status === 201 || (response.status === 403 && response.body.status === "accounts-full")));
+  assert.ok(together.every(response => response.status === 201 || (response.status === 403 && response.body.status === "accounts-full")
+    // One address gets three places in the password queue.
+    || (response.status === 429 && response.body.status === "busy")));
   assert.ok(await UserModel.countDocuments() <= 3);
   while (await UserModel.countDocuments() < 3) assert.equal((await signUp("cap-last")).status, 201);
   const full = await signUp("cap-over");
@@ -119,7 +121,13 @@ test("Turnstile: sign-up, repeated failures for one username, and off without a 
 
   // Guesses sent together still get only five free attempts.
   const burst = await Promise.all(Array.from({ length: 12 }, (_, i) => login(i % 2 ? one : two, "nobody-here", "wrong-one")));
-  assert.deepEqual([burst.filter(r => r.status === 401).length, burst.filter(r => r.status === 403).length], [5, 7]);
+  const replies = code => burst.filter(r => r.status === code).length;
+  assert.equal(replies(401) + replies(403) + replies(429), 12);
+  assert.ok(replies(401) >= 1 && replies(401) <= 5);
+  // A busy refusal compared nothing, so it neither uses up a free attempt nor adds one.
+  let compared = replies(401);
+  for (let i = 0; i < 6; i++) if ((await login(one, "nobody-here", "wrong-one")).status === 401) compared++;
+  assert.equal(compared, 5);
   const stored = await UserModel.db.db.collection("rate_limits").find({ _id: /^login-fail:/ }).toArray();
   assert.ok(stored.length && stored.every(row => !row._id.includes("nobody") && row.expiresAt instanceof Date));
 });

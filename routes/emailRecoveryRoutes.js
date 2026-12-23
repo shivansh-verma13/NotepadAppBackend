@@ -1,12 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import express from "express";
-import { compare } from "bcrypt";
 import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
 import { createRateLimit } from "../utils/rate-limit.js";
 import { createRecoverySendBudget, recoveryDailyLimit } from "../utils/recovery-send-budget.js";
 import { verifySession } from "../utils/token-manager.js";
-import { hashPassword } from "../utils/password.js";
+import { checkPassword, hashPassword } from "../utils/password.js";
 
 const TTL = 30 * 60 * 1000;
 const COOLDOWN = 3 * 60 * 1000;
@@ -165,7 +164,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     try {
       const { id, sessionVersion = 0 } = res.locals.jwtData;
       const u = await UserModel.findById(id).select("password +sessionVersion +verifiedRecoveryEmail +pendingRecoveryEmail").lean();
-      if (!u || (u.sessionVersion ?? 0) !== sessionVersion || !(await compare(password, u.password))) {
+      if (!u || (u.sessionVersion ?? 0) !== sessionVersion || !(await checkPassword(req, password, u.password))) {
         return res.status(401).json({ message: "Current password is incorrect." });
       }
       if (u.verifiedRecoveryEmail === email) return res.status(409).json({ message: "That recovery email is already verified." });
@@ -250,7 +249,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     const filter = { _id: token.slice(0, 24), "emailReset.digest": digest(token), "emailReset.expiresAt": { $gt: new Date(now()) } };
     try {
       if (!(await UserModel.exists(filter))) return linkError(res);
-      const password = await hashPassword(newPassword);
+      const password = await hashPassword(req, newPassword);
       // Recheck expiry after work and atomically consume only the matching challenge.
       filter["emailReset.expiresAt"].$gt = new Date(now());
       const result = await UserModel.updateOne(filter, {
