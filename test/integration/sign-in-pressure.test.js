@@ -123,7 +123,7 @@ test("a request that is refused after waiting in the queue uses up none of its l
   const count = async name => (await limits().find({ _id: new RegExp(`^${name}:`) }).toArray()).reduce((sum, row) => sum + row.count, 0);
 
   // One comparison at a very high cost lasts longer than anybody may wait for a turn.
-  const holding = checkPassword({ notesClientIP: "10.0.0.1" }, "wrong", `$2b$18$${"a".repeat(53)}`);
+  const holding = checkPassword({ notesClientIP: "10.0.0.1" }, "wrong", `$2b$19$${"a".repeat(53)}`);
   const waiting = Promise.all(Object.values(send).map(request => request()));
   // Sign-up and sign-in share the sign-in limit, so it holds two.
   while (await count("sign-in") < 2 || await count("sign-up") < 1 || await count("password-reset") < 1) await pause(50);
