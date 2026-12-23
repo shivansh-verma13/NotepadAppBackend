@@ -14,8 +14,9 @@ import { proxyBoundary } from "./utils/proxy-boundary.js";
 import { createTurnstile } from "./utils/turnstile.js";
 import contactRoutes from "./routes/contactRoutes.js";
 import { createContactAlert } from "./utils/contact-alert.js";
+import { createVoiceRouter, readVoiceConfig, voiceTickets } from "./routes/voiceRoutes.js";
 
-export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore } = {}) {
+export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore, voice = readVoiceConfig() } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
@@ -83,6 +84,9 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   };
   app.use(cookieParser(settings.cookieSecret));
   // AI routes check the session, limits and consent before reading any body.
+  // Spoken answers: the reply carries what may be said, and the voice route says only that.
+  app.post("/notepad/ai/ask", voiceTickets({ voice, limitSecret: settings.limitSecret }));
+  app.use("/notepad/ai/voice", createVoiceRouter({ voice, ai, limitSecret: settings.limitSecret }));
   app.use("/notepad/ai", createAiRouter({ ...ai, limitSecret: settings.limitSecret }));
   const noteBody = express.json({ limit: "256kb" });
   app.post("/notepad/notes/newNote", noteBody);
