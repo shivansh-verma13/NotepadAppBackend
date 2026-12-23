@@ -89,20 +89,20 @@ export function createNoteStore(users = UserModel, noteModel = NoteModel) {
     const user = await users.findById(owner, { notesStore: 1 });
     return user?.notesStore === MOVED ? MOVED : 1;
   }
-  const movedList = (owner, { lean, fields } = {}) => {
-    const query = noteModel.find({ ownerId: owner }, fields).sort({ _id: 1 });
+  const movedList = (owner, { lean, fields, ids } = {}) => {
+    const query = noteModel.find({ ownerId: owner, ...(ids && { _id: { $in: ids } }) }, fields).sort({ _id: 1 });
     return lean ? query.lean() : query;
   };
 
-  /** All notes, or null if there is no such account. */
-  async function list(owner, { lean = false, fields } = {}) {
-    const projection = fields
-      ? { notesStore: 1, "notes._id": 1, ...Object.fromEntries(Object.keys(fields).map(key => [`notes.${key}`, 1])) }
-      : { notes: 1, notesStore: 1 };
+  /** All notes, or only those with the given ids. Null if there is no such account. */
+  async function list(owner, { lean = false, fields, ids } = {}) {
+    let projection = { notes: 1, notesStore: 1 };
+    if (fields) projection = { notesStore: 1, "notes._id": 1, ...Object.fromEntries(Object.keys(fields).map(key => [`notes.${key}`, 1])) };
+    if (ids) projection = { notesStore: 1, notes: { $filter: { input: allNotes, as: "note", cond: { $in: ["$$note._id", ids.map(oid)] } } } };
     const query = users.findById(owner, projection);
     const user = await (lean ? query.lean() : query);
     if (!user) return null;
-    return user.notesStore === MOVED ? movedList(owner, { lean, fields }) : user.notes ?? [];
+    return user.notesStore === MOVED ? movedList(owner, { lean, fields, ids }) : user.notes ?? [];
   }
 
   async function get(owner, noteID) {

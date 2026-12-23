@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { askNotes } from "../controllers/ask-service.js";
 import { facts, supported } from "../utils/answer-check.js";
-import { mainWords } from "../utils/note-ranker.js";
+import { mainWords, searchNotes } from "../utils/note-ranker.js";
 import { splitLines } from "../utils/note-lines.js";
 import { MAX_SENT_CHARS, MAX_SENT_LINES, MAX_SENT_NOTES } from "../utils/note-ranker.js";
 import { caseNotes, fakeModel } from "./fixtures/fake-model.js";
@@ -32,6 +33,49 @@ test("a crafted library cannot hold up the server", async () => {
   }
   assert.ok(performance.now() - started < 15000);
   assert.deepEqual(splitLines("Wait... Really?! \"Yes.\" ok.x").map(line => line.text), ["Wait... Really?! \"Yes.\" ok.x"]);
+});
+
+test("the largest library fits in a small heap, even when every line matches", () => {
+  // Before the fix this ran out of memory at four times this heap.
+  const script = `
+    import { askNotes } from "./controllers/ask-service.js";
+    const notes = Array.from({ length: 50 }, (_, index) => ({ _id: String(index), title: "t", content: "1\\n".repeat(10000), revision: 0 }));
+    const meter = { call: async ({ text }) => JSON.stringify({ answers: [{ text: "1", lines: [JSON.parse(text).lines[0].id] }] }) };
+    const result = await askNotes({ question: "1", loadNotes: async () => notes, meter, model: "fake" });
+    console.log(result.status, result.sources[0].start);`;
+  const out = execFileSync(process.execPath, ["--max-old-space-size=64", "--input-type=module", "-e", script],
+    { cwd: new URL("../", import.meta.url), encoding: "utf8", timeout: 60000 });
+  assert.equal(out.trim(), "answered 0");
+});
+
+test("a question without a searchable word never reads the notes", async () => {
+  const { result, reads, sent } = await run({ id: "none", question: "What is the?", previousQuestion: "and it?", notes: [{ title: "t", content: "What is the" }] });
+  assert.deepEqual([result, reads, sent.length], [{ status: "not-found", nearby: [] }, 0, 0]);
+});
+
+test("notes are read again only for the lines that were used, and each search takes a turn", async () => {
+  const testCase = { id: "again", question: "What do I pay the landlord?", related: ["rent"], notes: [{ title: "Flat", content: "Rent is due." }, { title: "Shed", content: "Paint." }],
+    reply: { answers: [{ text: "Rent is due.", cite: ["Rent"] }] } };
+  const asked = [];
+  const turns = [];
+  let inside = false;
+  const { result } = await run(testCase, {
+    loadNotes: async ids => { asked.push([inside, ids?.length]); return caseNotes(testCase); },
+    inTurn: async (job, options) => { turns.push(options?.urgent ?? false); inside = true; try { return await job(); } finally { inside = false; } },
+  });
+  assert.equal(result.status, "answered");
+  assert.deepEqual(turns, [false, true]);
+  assert.deepEqual(asked, [[true, undefined], [true, undefined], [false, 1]]);
+});
+
+test("the best lines come first, ties go to the earlier line, and neighbours come along", async () => {
+  const notes = Array.from({ length: 30 }, (_value, note) => ({ _id: String(note), title: "t", revision: 0,
+    content: `before ${note}\n${"kite ".repeat(note % 10 + 1)}${"filler ".repeat(12 - note % 10)}\nafter ${note}` }));
+  const { lines, nearby, sent } = await searchNotes(notes, new Map([["kit", 1]]), ["kit"]);
+  assert.equal(lines, 90);
+  assert.deepEqual(nearby.map(line => line.note), ["9", "19"]);
+  assert.deepEqual([...new Set(sent.map(line => line.note))], ["9", "19", "29", "8", "18", "28", "7", "17"]);
+  assert.deepEqual(sent.slice(0, 3).map(line => line.index), [0, 1, 2]);
 });
 
 test("made-up Ask cases: exact quotes, no wrong numbers and absent answers say not found", async t => {

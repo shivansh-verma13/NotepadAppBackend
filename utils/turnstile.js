@@ -74,7 +74,8 @@ export function createTurnstile({ secret, origins, limitSecret, fetchRequest = f
     }
     return {
       checkNext: !free || count >= FAILURES_BEFORE_CHECK,
-      async succeeded() {
+      /** For a correct password, or when no password was compared. */
+      async giveBack() {
         if (!free) return;
         try { await collection.updateOne({ _id: id, count: { $gt: 0 } }, { $inc: { count: -1 } }, { timeoutMS }); }
         catch { console.warn("A sign-in attempt could not be given back"); }
