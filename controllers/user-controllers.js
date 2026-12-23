@@ -1,3 +1,4 @@
+import { isOwner } from "../utils/owner.js";
 import { compare } from "bcrypt";
 import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
@@ -8,6 +9,8 @@ import { NEW_PASSWORD_MIN } from "../utils/validators.js";
 import { hashPassword, needsRehash, unknownUserHash } from "../utils/password.js";
 import { MOVED } from "./note-store.js";
 
+// Only the owner's account is told it has a message inbox.
+const inbox = (req, id) => (isOwner(req, id) ? { inbox: true } : {});
 const emailRecoveryCapability = req => req.app?.locals?.emailRecoveryEnabled ? { emailRecoveryEnabled: true } : {};
 
 function issueSession(req, res, user) {
@@ -68,7 +71,7 @@ export const userLogin = async (req, res) => {
       catch { console.warn("A password hash could not be upgraded"); }
     }
     issueSession(req, res, user);
-    return res.status(200).json({ message: "User Logged In!", name: user.name, ...emailRecoveryCapability(req) });
+    return res.status(200).json({ message: "User Logged In!", name: user.name, ...emailRecoveryCapability(req), ...inbox(req, user._id) });
   } catch {
     return res.status(500).json({ message: "Unable to log in" });
   }
@@ -76,7 +79,7 @@ export const userLogin = async (req, res) => {
 
 export const verifyUser = async (req, res) => {
   try {
-    return res.status(200).json({ message: "Authorized", name: res.locals.sessionName, ...emailRecoveryCapability(req) });
+    return res.status(200).json({ message: "Authorized", name: res.locals.sessionName, ...emailRecoveryCapability(req), ...inbox(req, res.locals.jwtData.id) });
   } catch {
     return res.status(500).json({ message: "Unable to verify user" });
   }

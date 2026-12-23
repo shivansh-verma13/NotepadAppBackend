@@ -11,12 +11,14 @@ import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createRateLimit } from "./utils/rate-limit.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
 import { createTurnstile } from "./utils/turnstile.js";
+import contactRoutes from "./routes/contactRoutes.js";
 
 export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
   app.locals.maxAccounts = settings.maxAccounts;
+  app.locals.ownerId = settings.ownerId;
   app.locals.maxLibraryChars = settings.maxLibraryChars;
   // Tests choose the place directly; servers take it from NOTES_NEW_ACCOUNT_STORE.
   app.locals.newAccountStore = newAccountStore ?? settings.newAccountStore;
@@ -55,6 +57,12 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
     name: "sign-up", windows: [{ limit: settings.signUpsPerDay, windowMs: 24 * 60 * 60 * 1000 }], maxKeys, now,
     secret: settings.limitSecret, message: "Too many sign-ups from this network. Please try again tomorrow.",
   });
+  const dailyLimit = (name, limit, keyOf) => createRateLimit({
+    name, windows: [{ limit, windowMs: 24 * 60 * 60 * 1000 }], maxKeys, now, keyOf, secret: settings.limitSecret,
+    message: "Too many messages today. Please try again tomorrow.",
+  });
+  app.locals.contactLimit = dailyLimit("contact", 5);
+  app.locals.contactDayLimit = dailyLimit("contact-all", 200, () => "all");
   app.locals.accountLimit = userLimit("account", [{ limit: 10, windowMs: 15 * 60 * 1000 }]);
   app.locals.noteLimits = {
     read: userLimit("notes-read", [{ limit: 60, windowMs: 60 * 1000 }]),
@@ -82,6 +90,7 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   app.locals.emailRecoveryEnabled = emailRecovery.emailRecoveryEnabled;
   app.use("/notepad/user/email-recovery", emailRecovery);
   if (publicNotesExport) app.use("/notepad/notes-export", publicNotesExport.browser);
+  app.use("/notepad/contact", contactRoutes);
   app.use("/notepad", router);
   app.use((error, _req, res, _next) => {
     const status = error.type === "entity.too.large" ? 413 : error.type === "entity.parse.failed" ? 400 : 500;

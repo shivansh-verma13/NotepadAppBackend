@@ -3,6 +3,7 @@ import {openPublicNotesExport} from "./meeting-note/public-notes-runtime.mjs";
 import { loadCloudflareResearch } from "./controllers/cloudflare-research.js";
 import { createApp } from "./app.js";
 import { loadAiConfig } from "./utils/ai-access.js";
+import { findOwnerId } from "./utils/owner.js";
 import { createWorkersAI } from "./controllers/workers-ai.js";
 import { readConfig } from "./utils/config.js";
 import { connectToDatabase, disconnectFromDatabase } from "./db/connections.js";
@@ -10,6 +11,7 @@ import { connectToDatabase, disconnectFromDatabase } from "./db/connections.js";
 async function startServer() {
   const settings = readConfig();
   await connectToDatabase(settings.mongoUrl);
+  settings.ownerId = await findOwnerId();
   const liveResearch = await loadCloudflareResearch();
   let publicNotesExport;
   try { publicNotesExport = await openPublicNotesExport(settings); }
