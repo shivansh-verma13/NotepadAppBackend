@@ -14,6 +14,9 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
+  // Express forgives a doubled slash when it enters a nested router but not when it matches a
+  // full path, so such an address would reach a route without its limits.
+  app.use((req, res, next) => req.path.includes("//") ? res.status(404).json({ message: "Not found" }) : next());
   if (publicNotesExport) app.use(publicNotesExport.internal);
   app.use("/notepad", proxyBoundary(settings.proxySecret));
   app.use(requestBoundary(settings.origins));
