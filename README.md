@@ -85,3 +85,9 @@ The run stops if an old array holds a note newer than `movedAt` that is not in t
 Sign-up is also limited to `NOTES_SIGNUPS_PER_DAY` (default 5) per network address per day. In production registration stays paused without `NOTES_TURNSTILE_SECRET`, whatever `NOTES_REGISTRATION_PAUSED` says.
 
 With `NOTES_TURNSTILE_SECRET` set, `POST /notepad/user/register` needs a `turnstileToken` made with action `sign-up`, and `POST /notepad/user/login` needs one made with action `sign-in` after 5 failures for that username in 15 minutes. The token's hostname must match `FRONTEND_ORIGINS`. Cloudflare's test keys report another hostname and no action, so they are refused; use a real widget with `localhost` allowed for local checks. Failures are `403 turnstile-required`, `403 turnstile-failed` and `503 turnstile-unavailable` in the `status` field.
+
+Sign-in also needs the check after 10 failures from one address, and under pressure: while three unchecked sign-ins are on their way or three password checks are waiting. Checked sign-ins, signed-in people and valid recovery codes go ahead in the queue (`utils/sign-in-gate.js`, `utils/password.js`). If three calls in a row to the check service fail, sign-in goes on without it for a minute at a time, with five more unchecked attempts per username in each 15 minutes. Sign-up still needs it.
+
+## Shared daily and monthly limits
+
+`utils/fair-share.js` divides each AI pool and the monthly voice allowance. Accounts less than 7 days old (read from the account ID) share 70% of it when the audience is `all`; 10% is kept for the owner when `NOTES_OWNER_ID` or `NOTES_AI_OWNER_ID` (or a username setting) is set; and an account stops once it has taken more than is left for everyone else. A `used-up` reply has a `scope`: `you`, `share`, `new-accounts` or `everyone`.

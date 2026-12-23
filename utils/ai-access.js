@@ -1,6 +1,7 @@
 import { UserModel } from "../models/user.js";
 import { AiFailure } from "./ai-failure.js";
 import { DEFAULT_DAILY_NEURONS, MAX_DAILY_NEURONS, USER_LIMITS } from "./ai-quota.js";
+import { usedUp } from "./fair-share.js";
 import { DEFAULT_MODEL, TEXT_MODELS, VISION_MODELS } from "../controllers/workers-ai.js";
 
 export const FEATURES = Object.freeze(["ask", "photo", "tidy"]);
@@ -70,7 +71,7 @@ export function allowAI(feature, { config, adapter, quota }) {
       if (!inAudience(config, id, user)) throw new AiFailure("not-available");
       if (!consented(user, feature)) throw new AiFailure("consent-needed");
       const used = (await quota.usage(id.toLowerCase()))[feature];
-      if (used >= USER_LIMITS[feature]) throw new AiFailure("used-up", { resetsAt: quota.resetsAt() });
+      if (used >= USER_LIMITS[feature]) throw usedUp("you", quota.resetsAt());
       res.locals.aiUsed = used;
       return next();
     } catch (error) { return next(error); }

@@ -1,6 +1,7 @@
 import { UserModel } from "../models/user.js";
 import { readAiConfig } from "../utils/ai-access.js";
 import { createQuota } from "../utils/ai-quota.js";
+import { createStanding } from "../utils/fair-share.js";
 import { ProviderRejected } from "./workers-ai.js";
 import { createNoteStore } from "./note-store.js";
 
@@ -120,7 +121,7 @@ export async function loadCloudflareResearch(env = process.env, users = UserMode
 
 export function createCloudflareResearch(env = process.env, {
   fetchRequest = fetch, now = Date.now, users = UserModel,
-  quota = createQuota({ cap: readAiConfig(env).dailyNeurons, now }),
+  quota = createQuota({ cap: readAiConfig(env).dailyNeurons, now, standing: createStanding({ ownerId: env.NOTES_AI_OWNER_ID?.toLowerCase() }) }),
 } = {}) {
   const ownerId = env.NOTES_AI_OWNER_ID?.toLowerCase();
   const account = env.NOTES_AI_CLOUDFLARE_ACCOUNT_ID;

@@ -50,6 +50,24 @@ export async function claim(collection, id, limit, resetAt) {
   return result.matchedCount === 1 || result.upsertedCount === 1;
 }
 
+// What the limits below have counted for each request, and how to take it back.
+const counted = new WeakMap();
+const remember = (req, undo) => {
+  if (counted.has(req)) counted.get(req).push(undo);
+  else counted.set(req, [undo]);
+};
+
+/** Takes back everything a request was counted for, here and in MongoDB, or null if it was not counted. */
+export function uncount(req) {
+  const undo = req && counted.get(req);
+  if (!undo) return null;
+  counted.delete(req);
+  return Promise.all(undo.map(async back => {
+    try { await back(); }
+    catch { console.warn("A refused request could not be taken off its limit"); }
+  }));
+}
+
 /**
  * Fixed-window limits shared by every server through MongoDB, so they survive restarts.
  * A per-process limiter runs first; it remains in force if MongoDB cannot be reached.
@@ -58,7 +76,7 @@ export function createRateLimit({ name, windows, secret, keyOf, message, code, m
   // Requests this server has no room to count. MongoDB alone must decide those.
   const overflow = new WeakMap();
   const local = windows.map(window => createAuthLimiter({
-    ...window, maxKeys, now, keyOf, message, code, onFull: (req, resetAt) => overflow.set(req, resetAt),
+    ...window, maxKeys, now, keyOf, message, code, onFull: (req, resetAt) => overflow.set(req, resetAt), onCount: remember,
   }));
 
   const refuse = (res, time, resetAt) => res.set("Retry-After", String(Math.max(1, Math.ceil((resetAt - time) / 1000))))
@@ -66,7 +84,7 @@ export function createRateLimit({ name, windows, secret, keyOf, message, code, m
 
   async function shared(req, res, next) {
     const time = now();
-    let counted = false;
+    let isCounted = false;
     try {
       const collection = await store();
       if (collection) {
@@ -74,14 +92,16 @@ export function createRateLimit({ name, windows, secret, keyOf, message, code, m
         for (const { limit, windowMs = 15 * 60 * 1000 } of windows) {
           const window = Math.floor(time / windowMs);
           const resetAt = (window + 1) * windowMs;
-          if (!(await claim(collection, `${name}:${windowMs}:${window}:${key}`, limit, resetAt))) return refuse(res, time, resetAt);
+          const id = `${name}:${windowMs}:${window}:${key}`;
+          if (!(await claim(collection, id, limit, resetAt))) return refuse(res, time, resetAt);
+          remember(req, () => collection.updateOne({ _id: id, count: { $gt: 0 } }, { $inc: { count: -1 } }, { timeoutMS }));
         }
-        counted = true;
+        isCounted = true;
       }
     } catch {
       console.warn("Shared rate limit unavailable; using this server's limit only");
     }
-    if (!counted && overflow.has(req)) return refuse(res, time, overflow.get(req));
+    if (!isCounted && overflow.has(req)) return refuse(res, time, overflow.get(req));
     return next();
   }
 

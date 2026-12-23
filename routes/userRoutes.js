@@ -23,8 +23,8 @@ const accountLimit = (req, res, next) => req.app.locals.accountLimit(req, res, n
 
 userRoutes.post("/recovery-code", verifySession, accountLimit, enrollRecovery);
 userRoutes.post("/password-reset", resetPassword);
-// With a full password queue, refuse before the database and the browser check do any work.
-userRoutes.post("/login", validate(loginValidator), refuseWhenBusy, userLogin);
+// The sign-in gate and the limits per address run before this, in app.js.
+userRoutes.post("/login", validate(loginValidator), userLogin);
 // Counted per address per day; a form that fails validation or meets a full queue does not count.
 const signUpLimit = (req, res, next) => req.app.locals.signUpLimit(req, res, next);
 userRoutes.post("/register", validate(registerValidator), refuseWhenBusy, signUpLimit, userRegister);

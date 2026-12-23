@@ -15,7 +15,8 @@ import { createTurnstile } from "./utils/turnstile.js";
 import contactRoutes from "./routes/contactRoutes.js";
 import { createContactAlert } from "./utils/contact-alert.js";
 import { createVoiceRouter, readVoiceConfig, voiceTickets } from "./routes/voiceRoutes.js";
-import { passwordsBusy } from "./utils/password.js";
+import { passwordsBusy, refuseWhenBusy } from "./utils/password.js";
+import { signInGate } from "./utils/sign-in-gate.js";
 import { QueueBusy } from "./utils/work-queue.js";
 
 export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore, voice = readVoiceConfig() } = {}) {
@@ -33,6 +34,11 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
     app.locals.turnstile = createTurnstile({ secret: settings.turnstileSecret, origins: settings.origins,
       limitSecret: settings.limitSecret, fetchRequest: turnstileFetch });
   }
+  app.use((req, _res, next) => {
+    // Password work is only started while the browser is still waiting for this request.
+    req.notesArrivedAt = Date.now();
+    next();
+  });
   app.use(compression());
   // Express forgives a doubled slash when it enters a nested router but not when it matches a
   // full path, so "/notepad//user/login" would reach the route without its limits.
@@ -60,9 +66,12 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
     name, windows: [{ limit: count, windowMs }], maxKeys, now, secret: settings.limitSecret,
     message: "Too many account attempts. Please try again later.",
   });
-  app.post(["/notepad/user/login", "/notepad/user/register"], addressLimit("sign-in", limit));
+  // A request refused because password work is busy compared nothing, so it is not counted.
+  const signInLimit = addressLimit("sign-in", limit);
+  app.post("/notepad/user/login", express.json({ limit: "8kb" }), signInGate, signInLimit);
+  app.post("/notepad/user/register", refuseWhenBusy, signInLimit);
   for (const name of ["recovery-code", "password-reset", "delete-account", "change-password"]) {
-    app.post(`/notepad/user/${name}`, addressLimit(name, 8));
+    app.post(`/notepad/user/${name}`, refuseWhenBusy, addressLimit(name, 8));
   }
   const userLimit = (name, windows) => createRateLimit({
     name, windows, secret: settings.limitSecret, keyOf: (_req, res) => res.locals.jwtData.id.toLowerCase(),
@@ -88,8 +97,8 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   // AI routes check the session, limits and consent before reading any body.
   // Spoken answers: the reply carries what may be said, and the voice route says only that.
   app.post("/notepad/ai/ask", voiceTickets({ voice, limitSecret: settings.limitSecret }));
-  app.use("/notepad/ai/voice", createVoiceRouter({ voice, ai, limitSecret: settings.limitSecret }));
-  app.use("/notepad/ai", createAiRouter({ ...ai, limitSecret: settings.limitSecret }));
+  app.use("/notepad/ai/voice", createVoiceRouter({ voice, ai, limitSecret: settings.limitSecret, ownerId: settings.ownerId }));
+  app.use("/notepad/ai", createAiRouter({ ...ai, limitSecret: settings.limitSecret, ownerId: settings.ownerId }));
   const noteBody = express.json({ limit: "256kb" });
   app.post("/notepad/notes/newNote", noteBody);
   app.patch("/notepad/notes/updateNote", noteBody);

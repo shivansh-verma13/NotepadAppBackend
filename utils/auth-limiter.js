@@ -3,7 +3,7 @@ import { clientAddress } from "./client-address.js";
 
 // Per-process protection. Never trust client-provided forwarded IP headers.
 export function createAuthLimiter({ limit = 20, windowMs = 15 * 60 * 1000, maxKeys = 10000, now = Date.now,
-  keyOf, message = "Too many account attempts. Please try again later.", code, onFull } = {}) {
+  keyOf, message = "Too many account attempts. Please try again later.", code, onFull, onCount } = {}) {
   for (const value of [limit, windowMs, maxKeys]) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error("Invalid authentication limit");
   }
@@ -38,6 +38,7 @@ export function createAuthLimiter({ limit = 20, windowMs = 15 * 60 * 1000, maxKe
     }
     if (bucket.count >= limit) return reject(bucket.resetAt);
     bucket.count += 1;
+    onCount?.(req, () => { bucket.count = Math.max(0, bucket.count - 1); });
     return next();
   };
 }
