@@ -9,9 +9,11 @@ import { createAiRouter } from "./routes/aiRoutes.js";
 import mongoose from "mongoose";
 import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createRateLimit } from "./utils/rate-limit.js";
+import { createAuthLimiter } from "./utils/auth-limiter.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
 import { createTurnstile } from "./utils/turnstile.js";
 import contactRoutes from "./routes/contactRoutes.js";
+import { createContactAlert } from "./utils/contact-alert.js";
 
 export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore } = {}) {
   const app = express();
@@ -19,6 +21,8 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   app.locals.cookieOptions = settings.cookieOptions;
   app.locals.maxAccounts = settings.maxAccounts;
   app.locals.ownerId = settings.ownerId;
+  app.locals.reservedUsernames = settings.reservedUsernames;
+  app.locals.contactAlert = createContactAlert({ settings });
   app.locals.maxLibraryChars = settings.maxLibraryChars;
   // Tests choose the place directly; servers take it from NOTES_NEW_ACCOUNT_STORE.
   app.locals.newAccountStore = newAccountStore ?? settings.newAccountStore;
@@ -27,6 +31,9 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
       limitSecret: settings.limitSecret, fetchRequest: turnstileFetch });
   }
   app.use(compression());
+  // Express forgives a doubled slash when it enters a nested router but not when it matches a
+  // full path, so "/notepad//user/login" would reach the route without its limits.
+  app.use((req, res, next) => req.path.includes("//") ? res.status(404).json({ message: "Not found" }) : next());
   if (publicNotesExport) app.use(publicNotesExport.internal);
   app.use("/notepad", proxyBoundary(settings.proxySecret));
   app.use(requestBoundary(settings.origins));
@@ -35,6 +42,11 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", WRITE_HEADER],
     exposedHeaders: ["Retry-After"],
+  }));
+  // A ceiling for one address over every route, kept in memory so it costs no database call.
+  app.use("/notepad", createAuthLimiter({
+    limit: settings.requestsPerMinute ?? 600, windowMs: 60 * 1000, onFull() {},
+    message: "Too many requests. Please wait and try again.",
   }));
   if (settings.registrationPaused) {
     app.post("/notepad/user/register", (_req, res) =>

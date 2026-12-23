@@ -24,13 +24,15 @@ const validate = (req, res, next) => {
 const senderLimit = (req, res, next) => req.app.locals.contactLimit(req, res, next);
 const dayLimit = (req, res, next) => req.app.locals.contactDayLimit(req, res, next);
 
-contactRoutes.post("/", validate, senderLimit, dayLimit, async (_req, res, next) => {
+contactRoutes.post("/", validate, senderLimit, dayLimit, async (req, res, next) => {
   try {
     await dropOld();
     if (await ContactMessageModel.estimatedDocumentCount() >= CONTACT_MAX_STORED) {
       return res.status(503).json({ message: "Messages can’t be taken right now. Please try again later." });
     }
     await ContactMessageModel.create(res.locals.contact);
+    // Not awaited: a slow mail provider must not hold up the sender.
+    void req.app.locals.contactAlert?.();
     return res.status(201).json({ message: "Sent" });
   } catch (error) { return next(error); }
 });

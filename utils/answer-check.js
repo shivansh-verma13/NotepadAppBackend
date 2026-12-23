@@ -35,7 +35,7 @@ export function facts(text) {
   const value = normalize(text);
   const found = new Set();
   for (const [token] of joinDigits(value).matchAll(numberPattern)) found.add(plainNumber(token));
-  for (const [, number] of value.matchAll(/(\d+)(?:st|nd|rd|th)(?![\p{L}])/gu)) found.add(`${plainNumber(number)}th`);
+  for (const [, number] of value.matchAll(/(?<!\d)(\d+)(?:st|nd|rd|th)(?![\p{L}])/gu)) found.add(`${plainNumber(number)}th`);
   for (const [, half] of value.matchAll(/\d\s*(a\.?m|p\.?m)(?![\p{L}])/gu)) found.add(half.replace(".", ""));
   for (const word of value.match(/[\p{L}\p{M}]+/gu) ?? []) {
     if (Object.hasOwn(numberWords, word)) found.add(numberWords[word]);

@@ -24,10 +24,10 @@ const accountsFull = res => res.status(403).json({ status: "accounts-full", mess
 export const userRegister = async (req, res) => {
   try {
     const { name, username, password, turnstileToken } = req.body;
-    const { turnstile, maxAccounts, newAccountStore } = req.app?.locals ?? {};
+    const { turnstile, maxAccounts, newAccountStore, reservedUsernames } = req.app?.locals ?? {};
     const refused = await turnstile?.verify(req, turnstileToken, "sign-up");
     if (refused) return res.status(refused.status).json(refused.body);
-    if (await UserModel.findOne({ username }).select("_id")) {
+    if (reservedUsernames?.includes(username) || await UserModel.findOne({ username }).select("_id")) {
       return res.status(409).json({ message: "Username is unavailable" });
     }
     if (maxAccounts && await UserModel.countDocuments() >= maxAccounts) return accountsFull(res);

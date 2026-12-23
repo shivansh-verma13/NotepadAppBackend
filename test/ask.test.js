@@ -21,6 +21,19 @@ async function run(testCase, extra = {}) {
   return { result, notes, sent, reads };
 }
 
+test("a crafted library cannot hold up the server", async () => {
+  const library = content => Array.from({ length: 50 }, (_, index) => ({ _id: String(index), title: "t", content, revision: 0 }));
+  const words = Array.from({ length: 160 }, (_, index) => String.fromCharCode(97 + index % 26, 97 + Math.floor(index / 26))).join(" ");
+  const meter = { call: async () => '{"answers":[],"words":[]}' };
+  const started = performance.now();
+  // Before the fix the first of these took about a minute on a fast machine.
+  for (const content of [".".repeat(19999) + "x", "ab\n".repeat(6666)]) {
+    await askNotes({ question: words, previousQuestion: words, loadNotes: async () => library(content), meter, model: "fake" });
+  }
+  assert.ok(performance.now() - started < 15000);
+  assert.deepEqual(splitLines("Wait... Really?! \"Yes.\" ok.x").map(line => line.text), ["Wait... Really?! \"Yes.\" ok.x"]);
+});
+
 test("made-up Ask cases: exact quotes, no wrong numbers and absent answers say not found", async t => {
   assert.ok(cases.length >= 40);
   let absent = 0;

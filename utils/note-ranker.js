@@ -39,20 +39,27 @@ export function mainWords(text) {
 
 /** BM25 over every line, plus a boost when the note's title matches. */
 export function rankLines(lines, terms) {
+  // Count only the asked-for words, so a library of very many short lines stays fast.
+  const seen = new Map();
+  const inTitle = new Map();
   const counts = lines.map(line => {
+    let title = inTitle.get(line.titleWords);
+    if (!title) inTitle.set(line.titleWords, title = [...line.titleWords].filter(word => terms.has(word)));
     const map = new Map();
-    for (const word of line.words) map.set(word, (map.get(word) ?? 0) + 1);
+    for (const word of line.words) if (terms.has(word)) map.set(word, (map.get(word) ?? 0) + 1);
+    if (!map.size && !title.length) return null;
+    for (const term of new Set([...map.keys(), ...title])) seen.set(term, (seen.get(term) ?? 0) + 1);
     return map;
   });
   const average = lines.reduce((sum, line) => sum + line.words.length, 0) / (lines.length || 1) || 1;
   const idf = new Map();
   for (const term of terms.keys()) {
-    const n = lines.reduce((sum, line, index) => sum + (counts[index].has(term) || line.titleWords.has(term) ? 1 : 0), 0);
+    const n = seen.get(term) ?? 0;
     idf.set(term, Math.log(1 + (lines.length - n + 0.5) / (n + 0.5)));
   }
   return lines.map((line, index) => {
     let score = 0;
-    for (const [term, weight] of terms) {
+    if (counts[index]) for (const [term, weight] of terms) {
       const tf = counts[index].get(term) ?? 0;
       if (tf) score += weight * idf.get(term) * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * line.words.length / average));
       if (line.titleWords.has(term)) score += weight * idf.get(term) * 0.5;
@@ -79,6 +86,7 @@ export function selectLines(lines, ranked) {
     notes.add(line.note);
   };
   for (const { line } of ranked) {
+    if (chosen.size >= MAX_SENT_LINES) break;
     add(line);
     add(byPosition.get(`${line.note}:${line.index - 1}`));
     add(byPosition.get(`${line.note}:${line.index + 1}`));

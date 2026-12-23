@@ -104,6 +104,37 @@ test("pausing registration blocks requests before parsing while logout remains a
   assert.equal((await post("logout")).status, 200);
 });
 
+test("a doubled slash cannot slip past the sign-up pause or the sign-in limit", async t => {
+  const start = async settings => {
+    const server = createApp(settings).listen(0, "127.0.0.1");
+    await new Promise(resolve => server.once("listening", resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    return route => fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+      method: "POST", headers: { Origin: "http://localhost:3000", "X-Notes-Request": "1", "Content-Type": "application/json" }, body: "{}",
+    });
+  };
+  const post = await start({ ...readConfig({ ...env(), NOTES_REGISTRATION_PAUSED: "true" }), authLimit: { limit: 1 } });
+  assert.equal((await post("/notepad/user/register")).status, 503);
+  assert.equal((await post("/notepad/user/login")).status, 422);
+  for (const route of ["/notepad//user/register", "/notepad/user//register", "/notepad/user/register//", "/notepad//user/login", "/notepad/user//login", "//notepad/user/login"]) {
+    assert.equal((await post(route)).status, 404, route);
+  }
+  // Spellings Express does treat as the same route keep the same limits.
+  for (const route of ["/notepad/user/login", "/notepad/user/login/", "/Notepad/USER/Login"]) assert.equal((await post(route)).status, 429, route);
+  assert.equal((await post("/notepad/user/Register/")).status, 503);
+});
+
+test("one address has a ceiling over every route", async t => {
+  const server = createApp({ ...readConfig(env()), requestsPerMinute: 3 }).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const statuses = [];
+  for (const route of ["user/auth", "notes/all-notes", "ai/settings", "user/auth"]) {
+    statuses.push((await fetch(`http://127.0.0.1:${server.address().port}/notepad/${route}`)).status);
+  }
+  assert.deepEqual(statuses, [401, 401, 401, 429]);
+});
+
 test("HTTP boundary rejects hostile/missing origins, simple writes and invalid bodies", async t => {
   const server = createApp(readConfig(env())).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));

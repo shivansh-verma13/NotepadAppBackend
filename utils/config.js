@@ -58,6 +58,8 @@ export function readConfig(env = process.env) {
   return {
     turnstileSecret,
     newAccountStore: newAccountStore === "collection" ? 2 : 1,
+    // Nobody can sign up under the owner's name, or a restart could make them the owner.
+    reservedUsernames: [env.NOTES_OWNER_USERNAME, env.NOTES_AI_OWNER_USERNAME].map(name => name?.trim()).filter(Boolean),
     signUpsPerDay: positive("NOTES_SIGNUPS_PER_DAY", 5),
     maxAccounts: positive("NOTES_MAX_ACCOUNTS", 1000),
     maxLibraryChars: positive("NOTES_MAX_LIBRARY_CHARS", 1000000),

@@ -38,7 +38,8 @@ export function splitLines(content) {
       continue;
     }
     let from = start;
-    const sentenceEnds = [...match[0].matchAll(/[.!?।。！？]+["'”’)\]]*(?=\s|$)/gu)].map(found => start + found.index + found[0].length);
+    // Starting only where a run of marks starts keeps a line of thousands of dots fast.
+    const sentenceEnds = [...match[0].matchAll(/(?<![.!?।。！？])[.!?।。！？]+["'”’)\]]*(?=\s|$)/gu)].map(found => start + found.index + found[0].length);
     for (const to of [...sentenceEnds, end]) {
       if (to <= from) continue;
       for (const [a, b] of cut(content, from, to)) add(a, b);
