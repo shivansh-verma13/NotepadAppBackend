@@ -1,11 +1,14 @@
 import { UserModel } from "../models/user.js";
-import { AiFailure } from "./ai-failure.js";
+import { AiFailure, overloaded } from "./ai-failure.js";
 
 export const USER_LIMITS = Object.freeze({ ask: 20, photo: 5, tidy: 10 });
 export const POOL_LIMITS = Object.freeze({ ask: 6000, photo: 1500, tidy: 1000 });
+// The most one account can take from each pool in a day, whether or not its requests worked.
+export const SHARE_LIMITS = Object.freeze({ ask: 1500, photo: 480, tidy: 600 });
 export const DEFAULT_DAILY_NEURONS = 9000;
 export const MAX_DAILY_NEURONS = 9500;
-const BUSY_MS = 30000;
+// Longer than the slowest Ask: two model calls with a queued search between them.
+const BUSY_MS = 90000;
 const DAY = 24 * 60 * 60 * 1000;
 const DUPLICATE_KEY = 11000;
 const timeoutMS = 3000;
@@ -75,9 +78,25 @@ export function createQuota({ collection = sharedStore, cap = DEFAULT_DAILY_NEUR
     return { ask: row?.ask ?? 0, photo: row?.photo ?? 0, tidy: row?.tidy ?? 0 };
   });
 
+  /** True if there is room once the requests that are running now have reported their real cost. */
+  async function onlyWaiting(store, { feature, neurons, time }) {
+    const today = day(time);
+    const [total, running] = await Promise.all([
+      store.findOne({ _id: `g:${today}` }, { timeoutMS }),
+      store.find({ _id: { $regex: `^u:.*:${today}$` }, busyUntil: { $gt: new Date(time) } }, { projection: { held: 1 }, timeoutMS }).toArray(),
+    ]);
+    const held = rows => rows.reduce((sum, row) => sum + (row.held?.neurons ?? 0), 0);
+    return (total?.neurons ?? 0) - held(running) <= cap - neurons
+      && (total?.[feature] ?? 0) - held(running.filter(row => row.held?.feature === feature)) <= POOL_LIMITS[feature] - neurons;
+  }
+
   const reserve = (owner, feature, neurons) => guarded(async () => {
     const limit = USER_LIMITS[feature];
     const pool = POOL_LIMITS[feature];
+    const share = SHARE_LIMITS[feature];
+    // How much of the share is taken, and how many failed requests were not counted.
+    const spent = `${feature}Neurons`;
+    const refunds = `${feature}Refunds`;
     const usedUp = () => new AiFailure("used-up", { resetsAt: resetsAt() });
     if (neurons > cap || neurons > pool) throw usedUp();
     const store = await connected();
@@ -87,17 +106,19 @@ export function createQuota({ collection = sharedStore, cap = DEFAULT_DAILY_NEUR
     const expiresAt = new Date(nextReset(time) + DAY);
     const busyUntil = new Date(time + BUSY_MS);
 
-    // 1. The person's count, and one request at a time.
+    // 1. The person's count and share, and one request at a time.
     const claimed = await claim(store,
-      { _id: id, [feature]: { $not: { $gte: limit } }, busyUntil: { $not: { $gt: new Date(time) } } },
-      { $inc: { [feature]: 1 }, $set: { busyUntil }, $setOnInsert: { expiresAt } });
+      { _id: id, [feature]: { $not: { $gte: limit } }, [spent]: { $not: { $gt: share - neurons } }, busyUntil: { $not: { $gt: new Date(time) } } },
+      { $inc: { [feature]: 1, [spent]: neurons }, $set: { busyUntil, held: { feature, neurons } }, $setOnInsert: { expiresAt } });
     const row = await store.findOne({ _id: id }, { timeoutMS });
     if (!claimed) {
-      if ((row?.[feature] ?? 0) >= limit) throw usedUp();
+      // A request still running may give its count back, so it is not the end of the day yet.
+      const running = row?.busyUntil > new Date(time);
+      if (!running && ((row?.[feature] ?? 0) >= limit || (row?.[spent] ?? 0) > share - neurons)) throw usedUp();
       throw new AiFailure("busy", { resetsAt: new Date(row?.busyUntil ?? busyUntil).toISOString() });
     }
     const giveBack = () => store.updateOne({ _id: id, busyUntil },
-      { $inc: { [feature]: -1 }, $unset: { busyUntil: 1 } }, { timeoutMS }).catch(() => {});
+      { $inc: { [feature]: -1, [spent]: -neurons }, $unset: { busyUntil: 1, held: 1 } }, { timeoutMS }).catch(() => {});
 
     // 2. The worst-case cost, from the feature pool and the total for everyone.
     let room;
@@ -111,7 +132,7 @@ export function createQuota({ collection = sharedStore, cap = DEFAULT_DAILY_NEUR
     }
     if (!room) {
       await giveBack();
-      throw usedUp();
+      throw await onlyWaiting(store, { feature, neurons, time }) ? overloaded(now()) : usedUp();
     }
 
     return {
@@ -124,8 +145,12 @@ export function createQuota({ collection = sharedStore, cap = DEFAULT_DAILY_NEUR
           if (difference) {
             await store.updateOne({ _id: globalId }, { $inc: { neurons: difference, [feature]: difference } }, { timeoutMS });
           }
-          await store.updateOne({ _id: id, busyUntil },
-            { $unset: { busyUntil: 1 }, ...(refund && { $inc: { [feature]: -1 } }) }, { timeoutMS });
+          // As many failures as requests are given back each day. After that they count.
+          const uncounted = refund && (row?.[refunds] ?? 0) < limit;
+          await store.updateOne({ _id: id, busyUntil }, {
+            $unset: { busyUntil: 1, held: 1 },
+            $inc: { [spent]: difference, ...(uncounted && { [feature]: -1, [refunds]: 1 }) },
+          }, { timeoutMS });
         } catch {
           console.warn("AI usage could not be corrected; the full charge remains");
         }

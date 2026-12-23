@@ -14,6 +14,8 @@ import { proxyBoundary } from "./utils/proxy-boundary.js";
 import { createTurnstile } from "./utils/turnstile.js";
 import contactRoutes from "./routes/contactRoutes.js";
 import { createContactAlert } from "./utils/contact-alert.js";
+import { passwordsBusy } from "./utils/password.js";
+import { QueueBusy } from "./utils/work-queue.js";
 
 export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore } = {}) {
   const app = express();
@@ -105,6 +107,7 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   app.use("/notepad/contact", contactRoutes);
   app.use("/notepad", router);
   app.use((error, _req, res, _next) => {
+    if (error instanceof QueueBusy) return passwordsBusy(res);
     const status = error.type === "entity.too.large" ? 413 : error.type === "entity.parse.failed" ? 400 : 500;
     res.status(status).json({ message: status === 500 ? "Request failed" : "Invalid request body" });
   });

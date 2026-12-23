@@ -24,27 +24,27 @@ function cut(content, start, end) {
   return parts;
 }
 
-export function splitLines(content) {
-  const lines = [];
-  const add = (start, end) => {
-    const line = trimmed(content, start, end);
-    if (line) lines.push(line);
-  };
+function* sentences(content, line, start) {
+  let from = start;
+  // Starting only where a run of marks starts keeps a line of thousands of dots fast.
+  for (const found of line.matchAll(/(?<![.!?।。！？])[.!?।。！？]+["'”’)\]]*(?=\s|$)/gu)) {
+    const to = start + found.index + found[0].length;
+    yield* cut(content, from, to);
+    from = to;
+  }
+  if (from < start + line.length) yield* cut(content, from, start + line.length);
+}
+
+/** One line at a time, so a library of very many short lines is never held in memory. */
+export function* linesOf(content) {
   for (const match of content.matchAll(/[^\r\n]+/g)) {
     const start = match.index;
     const end = start + match[0].length;
-    if (match[0].length <= MAX_LINE) {
-      add(start, end);
-      continue;
-    }
-    let from = start;
-    // Starting only where a run of marks starts keeps a line of thousands of dots fast.
-    const sentenceEnds = [...match[0].matchAll(/(?<![.!?।。！？])[.!?।。！？]+["'”’)\]]*(?=\s|$)/gu)].map(found => start + found.index + found[0].length);
-    for (const to of [...sentenceEnds, end]) {
-      if (to <= from) continue;
-      for (const [a, b] of cut(content, from, to)) add(a, b);
-      from = to;
+    for (const [a, b] of match[0].length <= MAX_LINE ? [[start, end]] : sentences(content, match[0], start)) {
+      const line = trimmed(content, a, b);
+      if (line) yield line;
     }
   }
-  return lines;
 }
+
+export const splitLines = content => [...linesOf(content)];

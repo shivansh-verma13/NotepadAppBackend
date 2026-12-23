@@ -3,7 +3,7 @@ import express from "express";
 import { UserModel } from "../models/user.js";
 import { verifySession } from "../utils/token-manager.js";
 import { createRateLimit } from "../utils/rate-limit.js";
-import { AiFailure, sendFailure } from "../utils/ai-failure.js";
+import { AiFailure, overloaded, RETRY_MS, sendFailure } from "../utils/ai-failure.js";
 import { createQuota, USER_LIMITS } from "../utils/ai-quota.js";
 import { allowAI, consented, CONSENT_VERSIONS, FEATURES, inAudience, readAiUser, switchedOn } from "../utils/ai-access.js";
 import { createMeter } from "../controllers/ai-meter.js";
@@ -11,14 +11,21 @@ import { askNotes } from "../controllers/ask-service.js";
 import { tidyText } from "../controllers/tidy-service.js";
 import { isJpeg, MAX_PHOTO_BYTES, readPhoto } from "../controllers/photo-service.js";
 import { createNoteStore } from "../controllers/note-store.js";
+import { createWorkQueue, QueueBusy } from "../utils/work-queue.js";
 
 const onlyKeys = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value)
   && Object.keys(value).every(key => keys.includes(key));
 const text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
 
+const NOTE_READ_MS = 10000;
+
 export function createAiRouter({ config = { enabled: false, audience: "off" }, adapter, quota, limitSecret,
   rateLimit = 6, timeoutMs, log = entry => console.info(JSON.stringify(entry)) } = {}) {
   quota ??= createQuota({ cap: config.dailyNeurons });
+  // Searching a full library takes this host several seconds and tens of megabytes: one at a time.
+  // Most take a moment, and one that waits holds no notes, so the line is long but the wait is short.
+  const searches = createWorkQueue({ active: 1, waiting: 40, maxWaitMs: 20000 });
+  const asking = new Set();
   const router = express.Router();
   const json = limit => express.json({ limit });
 
@@ -93,7 +100,7 @@ export function createAiRouter({ config = { enabled: false, audience: "off" }, a
     try { result = await operation(req, meter, owner, res.locals.aiUsed); }
     catch (error) { failure = error; }
     res.locals.neurons = meter.neurons;
-    await meter.settle();
+    await meter.settle({ failed: Boolean(failure) });
     return failure ? next(failure) : res.json(result);
   };
 
@@ -101,17 +108,32 @@ export function createAiRouter({ config = { enabled: false, audience: "off" }, a
     const { question, previousQuestion } = req.body ?? {};
     if (!onlyKeys(req.body, ["question", "previousQuestion"]) || !text(question, 500)
         || (previousQuestion !== undefined && !text(previousQuestion, 500))) throw new AiFailure("invalid-input");
+    // The daily count locks an account only from its first model call. Reading the notes comes before that.
+    if (asking.has(owner)) throw new AiFailure("busy", { resetsAt: new Date(Date.now() + RETRY_MS).toISOString() });
+    asking.add(owner);
+    try { return await ask(owner, { question, previousQuestion }, meter, usedBefore); }
+    finally { asking.delete(owner); }
+  }));
+
+  async function ask(owner, { question, previousQuestion }, meter, usedBefore) {
     const result = await askNotes({
       question: question.trim(), previousQuestion: previousQuestion?.trim(), meter,
       model: config.textModel, style: config.askStyle,
-      loadNotes: async () => {
+      inTurn: (search, options) => searches.run(owner, search, options),
+      loadNotes: async ids => {
+        let timer;
         try {
-          return await createNoteStore().list(owner, { lean: true, fields: { title: 1, content: 1, revision: 1 } }) ?? [];
+          // A read that never returns must not hold the one search turn for everyone.
+          return await Promise.race([
+            createNoteStore().list(owner, { lean: true, ids, fields: { title: 1, content: 1, revision: 1 } }),
+            new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error("slow read")), NOTE_READ_MS); }),
+          ]) ?? [];
         } catch { throw new AiFailure("unavailable"); }
+        finally { clearTimeout(timer); }
       },
     });
     return { ...result, used: meter.claim?.used ?? usedBefore, limit: USER_LIMITS.ask };
-  }));
+  }
 
   router.post("/tidy", ...gate("tidy"), json("40kb"), run("tidy", async (req, meter) => {
     if (!onlyKeys(req.body, ["text"]) || !text(req.body.text, 6000)) throw new AiFailure("invalid-input");
@@ -128,6 +150,7 @@ export function createAiRouter({ config = { enabled: false, audience: "off" }, a
 
   router.use((error, _req, res, _next) => {
     const failure = error instanceof AiFailure ? error
+      : error instanceof QueueBusy ? overloaded()
       : new AiFailure(error.type === "entity.too.large" ? "too-large"
         : error.type === "encoding.unsupported" ? "wrong-type"
           : error.type === "entity.parse.failed" ? "invalid-input" : "unavailable");

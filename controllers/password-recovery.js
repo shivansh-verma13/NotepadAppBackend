@@ -1,9 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { compare } from "bcrypt";
 import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
 import { NEW_PASSWORD_MIN } from "../utils/validators.js";
-import { hashPassword } from "../utils/password.js";
+import { checkPassword, hashPassword } from "../utils/password.js";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const passwordFits = (value, minimum = 6) => typeof value === "string" && value.length >= minimum && Buffer.byteLength(value) <= 72;
@@ -16,7 +15,7 @@ export async function enrollRecovery(req, res, next) {
     const password = req.body?.password;
     if (!passwordFits(password)) return res.status(401).json({ message: "Current password is incorrect." });
     const user = await UserModel.findById(id).select("+sessionVersion +recoveryDigest password");
-    if (!user || (user.sessionVersion ?? 0) !== sessionVersion || !(await compare(password, user.password))) {
+    if (!user || (user.sessionVersion ?? 0) !== sessionVersion || !(await checkPassword(req, password, user.password))) {
       return res.status(401).json({ message: "Current password is incorrect." });
     }
     const code = id.toLowerCase() + "." + randomBytes(32).toString("base64url");
@@ -40,7 +39,7 @@ export async function resetPassword(req, res, next) {
     if (!(await UserModel.exists(filter))) return resetFailure(res);
     const replacementCode = value.slice(0, 24) + "." + randomBytes(32).toString("base64url");
     const result = await UserModel.updateOne(filter, {
-      $set: { password: await hashPassword(newPassword), recoveryDigest: digest(replacementCode) }, $inc: { sessionVersion: 1 },
+      $set: { password: await hashPassword(req, newPassword), recoveryDigest: digest(replacementCode) }, $inc: { sessionVersion: 1 },
       $unset: { emailReset: 1, pendingRecoveryEmail: 1 },
     });
     if (result.matchedCount !== 1) return resetFailure(res);

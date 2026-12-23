@@ -154,9 +154,13 @@ for (const [where, place] of PLACES) test(`real local MongoDB: AI access, consen
   const people = Array.from({ length: 50 }, (_value, index) => index.toString(16).padStart(24, "0"));
   const outcomes = await Promise.allSettled(people.map(person => quota.reserve(person, "ask", 70)));
   assert.equal(outcomes.filter(outcome => outcome.status === "fulfilled").length, 5);
-  assert.ok(outcomes.filter(outcome => outcome.status === "rejected").every(outcome => outcome.reason.status === "used-up"));
+  // The five that got in may cost less than they claimed, so the others are asked to wait.
+  assert.ok(outcomes.filter(outcome => outcome.status === "rejected").every(outcome => outcome.reason.status === "overloaded"));
   assert.equal(await total(), 350);
   assert.equal((await quota.usage(people[0])).ask + (await Promise.all(people.slice(1).map(quota.usage))).reduce((sum, row) => sum + row.ask, 0), 5);
+  // Once they really cost that much, the day is over.
+  await Promise.all(outcomes.filter(outcome => outcome.status === "fulfilled").map(outcome => outcome.value.settle(null)));
+  await assert.rejects(quota.reserve(people[49], "ask", 70), { status: "used-up" });
   time += 24 * 60 * 60 * 1000;
   const same = await Promise.allSettled(Array.from({ length: 50 }, () => quota.reserve(people[0], "photo", 30)));
   assert.equal(same.filter(outcome => outcome.status === "fulfilled").length, 1);

@@ -1,8 +1,13 @@
+import { setImmediate as breathe } from "node:timers/promises";
+import { linesOf } from "./note-lines.js";
+
 export const MAX_SENT_LINES = 40;
 export const MAX_SENT_NOTES = 8;
 export const MAX_SENT_CHARS = 4800;
 
 export function normalize(text) {
+  // Plain English needs none of the steps below, and they are most of the work.
+  if (typeof text === "string" && /^[\x00-\x7f]*$/.test(text)) return text.toLowerCase();
   return String(text).normalize("NFKC").toLowerCase()
     .replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x0966))
     // Nukta and chandrabindu are often left out when typing Hindi.
@@ -37,60 +42,181 @@ export function mainWords(text) {
   return found.filter(word => !stopWords.has(word) && (word.length > 1 || /\p{N}/u.test(word))).map(stem);
 }
 
-/** BM25 over every line, plus a boost when the note's title matches. */
-export function rankLines(lines, terms) {
-  // Count only the asked-for words, so a library of very many short lines stays fast.
-  const seen = new Map();
-  const inTitle = new Map();
-  const counts = lines.map(line => {
-    let title = inTitle.get(line.titleWords);
-    if (!title) inTitle.set(line.titleWords, title = [...line.titleWords].filter(word => terms.has(word)));
-    const map = new Map();
-    for (const word of line.words) if (terms.has(word)) map.set(word, (map.get(word) ?? 0) + 1);
-    if (!map.size && !title.length) return null;
-    for (const term of new Set([...map.keys(), ...title])) seen.set(term, (seen.get(term) ?? 0) + 1);
-    return map;
-  });
-  const average = lines.reduce((sum, line) => sum + line.words.length, 0) / (lines.length || 1) || 1;
-  const idf = new Map();
-  for (const term of terms.keys()) {
-    const n = seen.get(term) ?? 0;
-    idf.set(term, Math.log(1 + (lines.length - n + 0.5) / (n + 0.5)));
-  }
-  return lines.map((line, index) => {
-    let score = 0;
-    if (counts[index]) for (const [term, weight] of terms) {
-      const tf = counts[index].get(term) ?? 0;
-      if (tf) score += weight * idf.get(term) * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * line.words.length / average));
-      if (line.titleWords.has(term)) score += weight * idf.get(term) * 0.5;
-    }
-    return { line, score };
-  }).filter(entry => entry.score > 0).sort((a, b) => b.score - a.score);
+export const wireLine = (line, id) => ({ id, title: line.title, line: line.text });
+const wireSize = (title, text) => JSON.stringify(wireLine({ title, text }, "L40")).length + 1;
+
+// The best score comes out first, and the earlier line wins a tie. Unlike a sort, this never
+// blocks for long, and only the few lines that are wanted get put in order.
+function createHeap(before) {
+  const heap = [];
+  return {
+    push(item) {
+      let at = heap.push(item) - 1;
+      while (at > 0) {
+        const parent = (at - 1) >> 1;
+        if (!before(item, heap[parent])) break;
+        heap[at] = heap[parent];
+        at = parent;
+      }
+      heap[at] = item;
+    },
+    pop() {
+      const top = heap[0];
+      const item = heap.pop();
+      if (!heap.length) return top;
+      let at = 0;
+      for (;;) {
+        let child = 2 * at + 1;
+        if (child + 1 < heap.length && before(heap[child + 1], heap[child])) child++;
+        if (child >= heap.length || !before(heap[child], item)) break;
+        heap[at] = heap[child];
+        at = child;
+      }
+      heap[at] = item;
+      return top;
+    },
+    get size() { return heap.length; },
+  };
 }
 
-export const wireLine = (line, id) => ({ id, title: line.title, line: line.text });
+const SLICE_MS = 2;
 
-/** Best lines with one line either side, within what may be sent. */
-export function selectLines(lines, ranked) {
+/**
+ * BM25 over every line, plus a boost when the note's title matches. Returns the best lines with
+ * one line either side, within what may be sent, and the best two for "nearby".
+ *
+ * A library can hold half a million lines, so only a few numbers are kept for each line that
+ * matches, and the text of a line only once it is chosen. It stops for others every few milliseconds.
+ */
+export async function searchNotes(notes, terms, wanted) {
+  let until = performance.now() + SLICE_MS;
+  const rest = async () => {
+    await breathe();
+    until = performance.now() + SLICE_MS;
+  };
+
+  const names = [...terms.keys()];
+  const weights = [...terms.values()];
+  const termAt = new Map(names.map((name, index) => [name, index]));
+  const wantedWords = new Set(wanted);
+  const found = new Set();
+  const seen = names.map(() => 0);
+  const titles = notes.map(note => {
+    const words = new Set(mainWords(note.title ?? ""));
+    return { words, has: names.map(name => words.has(name)) };
+  });
+
+  // Matching lines: which note, which line in it, how many main words, where its counts start.
+  const noteOf = [];
+  const indexOf = [];
+  const wordsIn = [];
+  const countsFrom = [];
+  const counts = []; // Pairs: a term, then how often the line has it.
+  const times = names.map(() => 0); // Counts for one line; zero again after each.
+  let lines = 0;
+  let words = 0;
+
+  for (const [noteAt, note] of notes.entries()) {
+    const title = titles[noteAt];
+    const inTitle = title.has.includes(true);
+    let titleCounted = false;
+    let index = 0;
+    for (const { text } of linesOf(note.content ?? "")) {
+      if (performance.now() > until) await rest();
+      const own = mainWords(text);
+      lines++;
+      words += own.length;
+      const start = counts.length;
+      const matched = [];
+      for (const word of own) {
+        const term = termAt.get(word);
+        if (term !== undefined && !times[term]++) matched.push(term);
+      }
+      if (matched.length || inTitle) {
+        noteOf.push(noteAt);
+        indexOf.push(index);
+        wordsIn.push(own.length);
+        countsFrom.push(start);
+        for (const term of matched) counts.push(term, times[term]);
+        for (let term = 0; term < names.length; term++) if (times[term] || title.has[term]) seen[term]++;
+        for (const word of own) if (wantedWords.has(word)) found.add(word);
+        if (!titleCounted) for (const word of title.words) if (wantedWords.has(word)) found.add(word);
+        titleCounted = true;
+        for (const term of matched) times[term] = 0;
+      }
+      index++;
+    }
+  }
+  countsFrom.push(counts.length);
+
+  const average = words / (lines || 1) || 1;
+  const rarity = seen.map(n => Math.log(1 + (lines - n + 0.5) / (n + 0.5)));
+  const scores = new Float64Array(noteOf.length);
+  const ranked = createHeap((a, b) => scores[a] > scores[b] || (scores[a] === scores[b] && a < b));
+  for (let line = 0; line < noteOf.length; line++) {
+    if (performance.now() > until) await rest();
+    const { has } = titles[noteOf[line]];
+    for (let at = countsFrom[line]; at < countsFrom[line + 1]; at += 2) times[counts[at]] = counts[at + 1];
+    let score = 0;
+    for (let term = 0; term < names.length; term++) {
+      const tf = times[term];
+      if (tf) score += weights[term] * rarity[term] * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * wordsIn[line] / average));
+      if (has[term]) score += weights[term] * rarity[term] * 0.5;
+      times[term] = 0;
+    }
+    scores[line] = score;
+    if (score > 0) ranked.push(line);
+  }
+
+  // Where each line of a note starts and ends, worked out only for notes that are looked at.
+  const positions = new Map();
+  const position = (noteAt, index) => {
+    if (!positions.has(noteAt)) positions.set(noteAt, [...linesOf(notes[noteAt].content ?? "")].flatMap(({ start, end }) => [start, end]));
+    const all = positions.get(noteAt);
+    return index >= 0 && index * 2 < all.length ? { start: all[index * 2], end: all[index * 2 + 1] } : null;
+  };
+  const opened = new Map();
+  const open = (noteAt, index) => {
+    const key = `${noteAt}:${index}`;
+    if (!opened.has(key)) {
+      const note = notes[noteAt];
+      const { start, end } = position(noteAt, index);
+      const text = note.content.slice(start, end);
+      opened.set(key, { start, end, text, index, words: mainWords(text), titleWords: titles[noteAt].words,
+        note: String(note._id), title: note.title ?? "", revision: note.revision ?? 0 });
+    }
+    return opened.get(key);
+  };
+
   const chosen = new Set();
-  const notes = new Set();
+  const chosenNotes = new Set();
+  const smallest = new Map();
   let size = 2;
-  const byPosition = new Map(lines.map(line => [`${line.note}:${line.index}`, line]));
-  const add = line => {
-    if (!line || chosen.has(line) || chosen.size >= MAX_SENT_LINES) return;
-    if (!notes.has(line.note) && notes.size >= MAX_SENT_NOTES) return;
-    const cost = JSON.stringify(wireLine(line, "L40")).length + 1;
+  const add = (noteAt, index) => {
+    if (chosen.size >= MAX_SENT_LINES || (!chosenNotes.has(noteAt) && chosenNotes.size >= MAX_SENT_NOTES)) return;
+    const title = notes[noteAt].title ?? "";
+    if (!smallest.has(noteAt)) smallest.set(noteAt, wireSize(title, "x"));
+    if (size + smallest.get(noteAt) > MAX_SENT_CHARS) return;
+    const place = position(noteAt, index);
+    if (!place || chosen.has(opened.get(`${noteAt}:${index}`))) return;
+    const cost = wireSize(title, notes[noteAt].content.slice(place.start, place.end));
     if (size + cost > MAX_SENT_CHARS) return;
     size += cost;
-    chosen.add(line);
-    notes.add(line.note);
+    chosen.add(open(noteAt, index));
+    chosenNotes.add(noteAt);
   };
-  for (const { line } of ranked) {
-    if (chosen.size >= MAX_SENT_LINES) break;
-    add(line);
-    add(byPosition.get(`${line.note}:${line.index - 1}`));
-    add(byPosition.get(`${line.note}:${line.index + 1}`));
+  const nearby = [];
+  const leastSize = wireSize("", "x");
+  while (ranked.size && (nearby.length < 2 || (chosen.size < MAX_SENT_LINES && size + leastSize <= MAX_SENT_CHARS))) {
+    if (performance.now() > until) await rest();
+    const line = ranked.pop();
+    const noteAt = noteOf[line];
+    if (nearby.length < 2) nearby.push(open(noteAt, indexOf[line]));
+    add(noteAt, indexOf[line]);
+    add(noteAt, indexOf[line] - 1);
+    add(noteAt, indexOf[line] + 1);
   }
-  const noteOrder = [...notes];
-  return [...chosen].sort((a, b) => noteOrder.indexOf(a.note) - noteOrder.indexOf(b.note) || a.index - b.index);
+  const noteOrder = [...chosenNotes].map(noteAt => String(notes[noteAt]._id));
+  const sent = [...chosen].sort((a, b) => noteOrder.indexOf(a.note) - noteOrder.indexOf(b.note) || a.index - b.index);
+  return { lines, found, sent, nearby };
 }
