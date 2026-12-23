@@ -5,7 +5,7 @@ import { COOKIE_NAME } from "../utils/constants.js";
 import { createRateLimit } from "../utils/rate-limit.js";
 import { createRecoverySendBudget, recoveryDailyLimit } from "../utils/recovery-send-budget.js";
 import { verifySession } from "../utils/token-manager.js";
-import { checkPassword, hashPassword } from "../utils/password.js";
+import { checkPassword, hashPassword, refuseWhenBusy } from "../utils/password.js";
 
 const TTL = 30 * 60 * 1000;
 const COOLDOWN = 3 * 60 * 1000;
@@ -155,7 +155,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     message: "Too many account attempts. Please try again later.",
   });
 
-  router.post("/enroll", limit("enroll", 6), verifySession, (req, res, next) => req.app.locals.accountLimit(req, res, next), async (req, res, next) => {
+  router.post("/enroll", refuseWhenBusy, limit("enroll", 6), verifySession, (req, res, next) => req.app.locals.accountLimit(req, res, next), async (req, res, next) => {
     if (!enabled) return unavailable(res);
     const email = normalizeRecoveryEmail(req.body?.email);
     const password = req.body?.password;
@@ -241,7 +241,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     return accepted;
   });
 
-  router.post("/confirm-reset", limit("confirm-reset", 8), async (req, res, next) => {
+  router.post("/confirm-reset", refuseWhenBusy, limit("confirm-reset", 8), async (req, res, next) => {
     if (!enabled) return unavailable(res);
     const { token, newPassword } = req.body ?? {};
     if (!validToken(token)) return linkError(res);

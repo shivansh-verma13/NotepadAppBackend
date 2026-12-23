@@ -4,6 +4,7 @@ import { UserModel } from "../models/user.js";
 import { createVoiceService } from "../controllers/voice-service.js";
 import { consented, inAudience, switchedOn } from "../utils/ai-access.js";
 import { AiFailure, sendFailure } from "../utils/ai-failure.js";
+import { createStanding } from "../utils/fair-share.js";
 import { createRateLimit } from "../utils/rate-limit.js";
 import { verifySession } from "../utils/token-manager.js";
 import { createVoiceQuota, DEFAULT_MONTHLY_CHARS, DEFAULT_USER_DAILY_CHARS } from "../utils/voice-quota.js";
@@ -49,9 +50,9 @@ async function readVoiceUser(id) {
 
 const voiceOn = user => user?.voiceConsent?.version === VOICE_CONSENT_VERSION;
 
-export function createVoiceRouter({ voice, ai = {}, limitSecret, rateLimit = 40 }) {
+export function createVoiceRouter({ voice, ai = {}, limitSecret, ownerId, rateLimit = 40 }) {
   const { config = { enabled: false, audience: "off" }, adapter, log = entry => console.info(JSON.stringify(entry)) } = ai;
-  const service = voice.apiKey ? createVoiceService({ ...voice, quota: createVoiceQuota(voice) }) : null;
+  const service = voice.apiKey ? createVoiceService({ ...voice, quota: createVoiceQuota({ ...voice, standing: createStanding({ config, ownerId }) }) }) : null;
   const tickets = createTickets(limitSecret);
   const router = express.Router();
   const json = express.json({ limit: "4kb" });

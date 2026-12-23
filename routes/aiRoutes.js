@@ -5,6 +5,7 @@ import { verifySession } from "../utils/token-manager.js";
 import { createRateLimit } from "../utils/rate-limit.js";
 import { AiFailure, overloaded, RETRY_MS, sendFailure } from "../utils/ai-failure.js";
 import { createQuota, USER_LIMITS } from "../utils/ai-quota.js";
+import { createStanding } from "../utils/fair-share.js";
 import { allowAI, consented, CONSENT_VERSIONS, FEATURES, inAudience, readAiUser, switchedOn } from "../utils/ai-access.js";
 import { createMeter } from "../controllers/ai-meter.js";
 import { askNotes } from "../controllers/ask-service.js";
@@ -19,9 +20,9 @@ const text = (value, max) => typeof value === "string" && value.trim().length > 
 
 const NOTE_READ_MS = 10000;
 
-export function createAiRouter({ config = { enabled: false, audience: "off" }, adapter, quota, limitSecret,
+export function createAiRouter({ config = { enabled: false, audience: "off" }, adapter, quota, limitSecret, ownerId,
   rateLimit = 6, timeoutMs, log = entry => console.info(JSON.stringify(entry)) } = {}) {
-  quota ??= createQuota({ cap: config.dailyNeurons });
+  quota ??= createQuota({ cap: config.dailyNeurons, standing: createStanding({ config, ownerId }) });
   // Searching a full library takes this host several seconds and tens of megabytes: one at a time.
   // Most take a moment, and one that waits holds no notes, so the line is long but the wait is short.
   const searches = createWorkQueue({ active: 1, waiting: 40, maxWaitMs: 20000 });

@@ -5,7 +5,8 @@ import { createToken } from "../utils/token-manager.js";
 import { revokeSession } from "../utils/revoked-sessions.js";
 import { deleteAccount, removeUsageData } from "../utils/account-data.js";
 import { NEW_PASSWORD_MIN } from "../utils/validators.js";
-import { checkPassword, hashPassword, needsRehash, passwordsBusy, replacePassword, unknownUserHash } from "../utils/password.js";
+import { checkPassword, hashPassword, needsRehash, passwordsBusy, passwordsWaiting, replacePassword, unknownUserHash } from "../utils/password.js";
+import { signInRefused } from "../utils/sign-in-gate.js";
 import { QueueBusy } from "../utils/work-queue.js";
 import { MOVED } from "./note-store.js";
 
@@ -58,17 +59,18 @@ export const userLogin = async (req, res) => {
   let attempt;
   try {
     const { username, password, accountId } = req.body;
-    // After repeated failures for one username, a browser check is needed. Nobody is locked out.
-    attempt = await req.app.locals.turnstile?.loginAttempt(req, username, req.body.turnstileToken);
+    // After repeated failures, or under pressure, a browser check is needed. Nobody is locked out.
+    attempt = await req.app.locals.turnstile?.loginAttempt(req, username, req.body.turnstileToken, res.locals);
     if (attempt?.refused) return res.status(attempt.refused.status).json(attempt.refused.body);
     const user = await UserModel.findOne({ username, ...(accountId ? { _id: accountId } : {}) }).select("name username password +sessionVersion");
-    const matches = await checkPassword(req, password, user?.password ?? await unknownUserHash);
+    const matches = await checkPassword(req, password, user?.password ?? await unknownUserHash, { reserved: attempt?.checked === true });
     if (!user || !matches) {
       return res.status(401).json({ message: "Incorrect password or username", ...(attempt?.checkNext && { turnstile: "required" }) });
     }
     await attempt?.giveBack();
-    if (needsRehash(user.password)) {
-      // Best effort: sign-in succeeds either way. The filter lets a concurrent change win.
+    if (needsRehash(user.password) && !passwordsWaiting()) {
+      // Best effort, and only when nobody is waiting: sign-in succeeds either way and the next
+      // one tries again. The filter lets a concurrent change win.
       try { await UserModel.updateOne({ _id: user._id, password: user.password }, { $set: { password: await hashPassword(req, password) } }); }
       catch { console.warn("A password hash could not be upgraded"); }
     }
@@ -78,7 +80,7 @@ export const userLogin = async (req, res) => {
     if (error instanceof QueueBusy) {
       // No password was compared, so this was not a guess.
       await attempt?.giveBack();
-      return passwordsBusy(res);
+      return signInRefused(req, res, attempt?.checked);
     }
     return res.status(500).json({ message: "Unable to log in" });
   }

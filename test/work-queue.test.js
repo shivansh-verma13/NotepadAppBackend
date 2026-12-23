@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { createWorkQueue, QueueBusy } from "../utils/work-queue.js";
-import { checkPassword, hashPassword, refuseWhenBusy, replacePassword, unknownUserHash } from "../utils/password.js";
+import { checkPassword, hashPassword, passwordsWaiting, refuseWhenBusy, replacePassword, unknownUserHash } from "../utils/password.js";
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -62,14 +62,29 @@ test("one key cannot take every place, and nobody waits past the limit", async (
   await next;
 });
 
-test("password work is queued: one address gets three places, seven in all, and the rest hear that it is busy", async () => {
+test("reserved work goes ahead of ordinary work, in its own order, and a job may wait less than the rest", async () => {
+  const { queue, started, end, add } = world({ waiting: 6 });
+  const jobs = [add("a", 1), add("b", 2), add("c", "reserved 1", { reserved: true }), add("d", 3), add("e", "reserved 2", { reserved: true })];
+  await assert.rejects(add("f", "late", { reserved: true, waitMs: 0 }), QueueBusy);
+  assert.equal(queue.waiting(), 4);
+  jobs.push(add("a", "urgent", { urgent: true }));
+  const order = [1, "urgent", "reserved 1", "reserved 2", 2, 3];
+  for (const name of order) {
+    await tick();
+    end[name].resolve();
+  }
+  await Promise.all(jobs);
+  assert.deepEqual(started, order);
+});
+
+test("password work is queued: one address gets three places, nine in all, and the rest hear that it is busy", async () => {
   const from = address => ({ notesClientIP: address, socket: {} });
   const stored = await hashPassword(from("192.0.2.1"), "a made-up password");
   const attempts = [
     ...[1, 2, 3, 4].map(() => checkPassword(from("192.0.2.1"), "a made-up password", stored)),
     // An unknown username is compared with a stand-in hash and waits in the same line.
     checkPassword(from("192.0.2.2"), "wrong", await unknownUserHash),
-    ...[3, 4, 5, 6].map(last => checkPassword(from(`192.0.2.${last}`), "wrong", stored)),
+    ...[3, 4, 5, 6, 7, 8].map(last => checkPassword(from(`192.0.2.${last}`), "wrong", stored)),
   ];
   const settled = Promise.allSettled(attempts);
   let reply = {};
@@ -77,7 +92,14 @@ test("password work is queued: one address gets three places, seven in all, and 
   refuseWhenBusy(from("192.0.2.9"), res, () => assert.fail("the queue is full"));
   assert.deepEqual([reply.code, reply["Retry-After"], reply.body.status], [429, "10", "busy"]);
   const outcomes = (await settled).map(outcome => outcome.status === "fulfilled" ? outcome.value : outcome.reason instanceof QueueBusy ? "busy" : outcome.reason);
-  assert.deepEqual(outcomes, [true, true, true, "busy", false, false, false, false, "busy"]);
+  assert.deepEqual(outcomes, [true, true, true, "busy", false, false, false, false, false, false, "busy"]);
+
+  // Nobody still waits when the browser has given up: this one arrived too long ago to be queued.
+  const first = checkPassword(from("192.0.2.1"), "wrong", stored);
+  const late = checkPassword({ ...from("192.0.2.2"), notesArrivedAt: Date.now() - 11000 }, "wrong", stored);
+  assert.equal(passwordsWaiting(), 1);
+  await assert.rejects(late, QueueBusy);
+  assert.equal(await first, false);
 
   let free = false;
   refuseWhenBusy(from("192.0.2.9"), res, () => { free = true; });
