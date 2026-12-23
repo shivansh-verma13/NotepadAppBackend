@@ -77,6 +77,19 @@ test("configuration fails closed and production cookies are host-only HTTPS", ()
   assert.throws(() => readConfig({ ...env(), NOTES_REGISTRATION_PAUSED: "typo" }), /NOTES_REGISTRATION_PAUSED/);
 });
 
+test("new accounts stay in the old notes place until switched, and production sign-up needs the browser check", () => {
+  assert.equal(readConfig(env()).newAccountStore, 1);
+  assert.equal(readConfig({ ...env(), NOTES_NEW_ACCOUNT_STORE: "embedded" }).newAccountStore, 1);
+  assert.equal(readConfig({ ...env(), NOTES_NEW_ACCOUNT_STORE: "collection" }).newAccountStore, 2);
+  assert.throws(() => readConfig({ ...env(), NOTES_NEW_ACCOUNT_STORE: "colection" }), /NOTES_NEW_ACCOUNT_STORE/);
+  assert.equal(readConfig(env()).signUpsPerDay, 5);
+  const hosted = { ...env(), NODE_ENV: "production", NOTES_PROXY_SECRET: randomBytes(32).toString("hex"),
+    FRONTEND_ORIGINS: "https://notes.example.test", NOTES_REGISTRATION_PAUSED: "false" };
+  assert.equal(readConfig(hosted).registrationPaused, true);
+  assert.equal(readConfig({ ...hosted, NOTES_TURNSTILE_SECRET: "  " }).registrationPaused, true);
+  assert.equal(readConfig({ ...hosted, NOTES_TURNSTILE_SECRET: "made-up-secret" }).registrationPaused, false);
+});
+
 test("pausing registration blocks requests before parsing while logout remains available", async t => {
   const server = createApp(readConfig({ ...env(), NOTES_REGISTRATION_PAUSED: "true" })).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));

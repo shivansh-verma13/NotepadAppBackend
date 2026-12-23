@@ -1,21 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../../app.js';
 import { readConfig } from '../../utils/config.js';
 import { connectToDatabase, disconnectFromDatabase } from '../../db/connections.js';
 import { UserModel } from '../../models/user.js';
+import { PLACES, notesOf, seedNotes, startDatabase } from "./helpers.js";
 
 
-test('real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes, reconnect and ownership', {timeout:180000}, async t => {
-  const mongo = await MongoMemoryServer.create({instance:{dbName:'notes_revisions_synthetic'}});
-  t.after(()=>mongo.stop());
+for (const [where, place] of PLACES) test(`real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes, reconnect and ownership (${where})`, {timeout:180000}, async t => {
+  const mongoUri = await startDatabase(t, "notes_revisions_synthetic");
   process.env.JWT_SECRET = randomBytes(32).toString('hex');
-  const config = readConfig({...process.env,NODE_ENV:'test',MONGODB_URL:mongo.getUri(),COOKIE_SECRET:randomBytes(32).toString('hex'),FRONTEND_ORIGINS:'http://localhost:3000'});
+  const config = readConfig({...process.env,NODE_ENV:'test',MONGODB_URL:mongoUri,COOKIE_SECRET:randomBytes(32).toString('hex'),FRONTEND_ORIGINS:'http://localhost:3000'});
   await connectToDatabase(config.mongoUrl);
   t.after(()=>disconnectFromDatabase());
-  const server = createApp(config).listen(0,'127.0.0.1');
+  const server = createApp(config,{newAccountStore:place}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -46,7 +45,7 @@ test('real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes,
   assert.equal((await remove(0)).status,409);
   assert.equal((await edit('Foreign',1,otherCookie)).status,404);
   assert.equal((await remove(1,otherCookie)).status,404);
-  assert.equal((await UserModel.findById(owner._id)).notes[0].content,winner.content);
+  assert.equal((await notesOf(owner._id))[0].content,winner.content);
   await disconnectFromDatabase();await connectToDatabase(config.mongoUrl);
   assert.equal((await edit('After reconnect',1)).status,200);
   assert.equal((await edit('Stale retry',1)).status,409);
@@ -54,7 +53,7 @@ test('real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes,
   const race=await Promise.all([edit('Race winner',2),remove(2)]);
   assert.equal(race.filter(result=>result.status===200).length,1);
   assert.ok([404,409].includes(race.find(result=>result.status!==200).status));
-  let saved=await UserModel.findById(owner._id);
+  let saved={notes:await notesOf(owner._id)};
   if(saved.notes.length) {
     assert.equal(saved.notes[0].content,'Race winner');assert.equal(saved.notes[0].revision,3);
     assert.equal((await remove(3)).status,200);
@@ -63,10 +62,10 @@ test('real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes,
   assert.equal((await remove(3)).status,404);
   // Raw insert deliberately avoids schema defaults: existing records need no migration.
   const legacyID=new UserModel({notes:[{title:'Legacy',content:'Keep'}]}).notes[0]._id;
-  await UserModel.collection.updateOne({_id:owner._id},{$push:{notes:{_id:legacyID,title:'Legacy',content:'Keep'}}});
+  await seedNotes(owner._id,[{_id:legacyID,title:'Legacy',content:'Keep'}]);
   const legacy=(await (await request('/notes/all-notes','GET',undefined,cookie)).json()).userNotes[0];
   assert.equal(legacy.revision,0);
-  assert.equal(Object.hasOwn((await UserModel.collection.findOne({_id:owner._id})).notes[0],'revision'),false);
+  assert.equal(Object.hasOwn((await notesOf(owner._id))[0],'revision'),false);
   const legacyEdit=await request('/notes/updateNote','PATCH',{noteID:legacyID.toString(),content:'Migrates on write',expectedRevision:0},cookie);
   assert.equal(legacyEdit.status,200);assert.equal((await legacyEdit.json()).notes[0].revision,1);
   // Compatibility: legacy unconditional edits still advance revisions for conditional clients.
@@ -78,10 +77,10 @@ test('real synthetic Mongo/HTTP: conditional revision concurrency, legacy notes,
     assert.equal((await request(`/notes/deleteNote/${legacyID}`,'DELETE',{expectedRevision},cookie)).status,400);
   }
   // A different note at revision two must not satisfy a legacy note's expected revision.
-  await UserModel.collection.updateOne({_id:owner._id},{$push:{notes:{title:'Other',content:'Other',revision:8}}});
+  await seedNotes(owner._id,[{title:'Other',content:'Other',revision:8}]);
   assert.equal((await request('/notes/updateNote','PATCH',{noteID:legacyID.toString(),content:'Wrong element',expectedRevision:8},cookie)).status,409);
   assert.equal((await request(`/notes/deleteNote/${legacyID}`,'DELETE',{expectedRevision:2},cookie)).status,200);
-  saved=await UserModel.findById(owner._id);
+  saved={notes:await notesOf(owner._id)};
   assert.equal(saved.notes.length,1);assert.equal(saved.notes[0].title,'Other');assert.equal(saved.notes[0].revision,8);
 
   // Formatting shares the existing revision and ownership boundary with the original text.

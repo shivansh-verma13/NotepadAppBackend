@@ -17,8 +17,9 @@ test('invalid and oversized drafts never reach the database', async () => {
   }
 });
 test('create uses atomic push with an owner and database-enforced note cap', async () => {
-  const controller = createNoteControllers({ async findOneAndUpdate(filter,update,options) {
+  const controller = createNoteControllers({ async findById() { return {}; }, async findOneAndUpdate(filter,update,options) {
     assert.equal(filter._id,owner); assert.equal(filter.$expr.$lt[1],200);
+    assert.deepEqual(filter.notesStore,{$ne:2}); assert.ok(filter.$and[0].$expr.$lte);
     assert.deepEqual(update,{$push:{notes:{title:'title',content:'content'}}});
     assert.equal(options.runValidators,true); assert.deepEqual(options.projection,{notes:1});
     return {notes:[{title:'title',content:'content'}]};
@@ -27,11 +28,11 @@ test('create uses atomic push with an owner and database-enforced note cap', asy
 });
 test('edit and delete cannot target a note without its authenticated owner', async () => {
   const seen=[];
-  const controller=createNoteControllers({async findOneAndUpdate(filter,update) { seen.push({filter,update}); return null; }});
+  const controller=createNoteControllers({async findById() { return {}; }, async findOne() { return {}; }, async findOneAndUpdate(filter,update) { seen.push({filter,update}); return null; }});
   const edit=response(); await controller.updateUserNote({body:{noteID,content:'updated'}},edit);
   const remove=response(); await controller.deleteNote({params:{noteID}},remove);
   assert.equal(edit.code,404); assert.equal(remove.code,404);
-  for(const query of seen) assert.deepEqual(query.filter,{_id:owner,'notes._id':noteID});
+  for(const {filter} of seen) assert.deepEqual([filter._id,filter['notes._id'],filter.notesStore],[owner,noteID,{$ne:2}]);
   const conditions = seen[0].update[0].$set.notes.$map.in.$cond;
   assert.equal(conditions[0].$eq[1].toString(),noteID);
   assert.deepEqual(conditions[1].$mergeObjects[1].content,{$literal:'updated'});
@@ -82,12 +83,14 @@ test('invalid conditional revisions never reach persistence', async () => {
 test('conditional failures distinguish owner-scoped conflict from missing without leaking notes', async () => {
   let exists=true;
   const controller=createNoteControllers({
+    async findById() { return {}; },
+    async findOne(filter) {assert.deepEqual(filter,{_id:owner});return {notes:exists?[{_id:noteID,revision:4}]:[]};},
     async findOneAndUpdate(filter) {
       assert.equal(filter._id,owner);
       assert.deepEqual(filter.notes,{$elemMatch:{_id:noteID,revision:3}});
       return null;
     },
-    async exists(filter) {assert.deepEqual(filter,{_id:owner,'notes._id':noteID});return exists;}
+    async exists(filter) {assert.deepEqual(filter,{_id:owner,notesStore:{$ne:2},'notes._id':noteID});return exists;}
   });
   const edit=response(); await controller.updateUserNote({body:{noteID,content:'Draft',expectedRevision:3}},edit);
   assert.equal(edit.code,409);assert.equal(edit.data.code,'NOTE_CONFLICT');assert.equal('notes' in edit.data,false);
@@ -97,7 +100,7 @@ test('conditional failures distinguish owner-scoped conflict from missing withou
 });
 
 test('conflict lookup errors use the redacted failure boundary',async()=>{
-  const controller=createNoteControllers({async findOneAndUpdate(){return null;},async exists(){throw Error('private');}});
+  const controller=createNoteControllers({async findById(){return {};},async findOneAndUpdate(){return null;},async findOne(){throw Error('private');}});
   const edit=response();await controller.updateUserNote({body:{noteID,content:'Draft',expectedRevision:1}},edit);
   assert.equal(edit.code,500);assert.equal(JSON.stringify(edit.data).includes('private'),false);
 });
@@ -129,6 +132,7 @@ test('formatted create hashes distinguish styles and preserve unformatted retry 
   const hashes = [];
   const controller = createNoteControllers({
     async updateOne(){},
+    async findById(){return {};},
     async findOneAndUpdate(_filter,{$push}) {
       hashes.push($push.noteCreates.hash);
       return {notes:[$push.notes]};

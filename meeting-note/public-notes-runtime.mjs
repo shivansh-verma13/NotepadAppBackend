@@ -1,6 +1,7 @@
 import express from "express";
 import mongoose from "mongoose";
 import {UserModel} from "../models/user.js";
+import {NoteModel} from "../models/note.js";
 import {createNotesExportConsent,createMongoExportRequests} from "./export-consent.js";
 import {createNotesExportRouter} from "./export-consent-route.js";
 import {createMongoMeetingNoteWriter} from "./mongo-writer.js";
@@ -19,7 +20,7 @@ export async function openPublicNotesExport(settings,env=process.env,fetcher=fet
     return response;
   };
   const service=createNotesExportConsent({requests,resolveVideoSession:actor=>actor,
-    resolveNotesRequest:actor=>actor,readApproved,createOnce:createMongoMeetingNoteWriter({users:UserModel.collection,
+    resolveNotesRequest:actor=>actor,readApproved,createOnce:createMongoMeetingNoteWriter({users:UserModel.collection,notes:NoteModel.collection,maxChars:settings.maxLibraryChars,
       ownerObjectId:id=>new mongoose.Types.ObjectId(id),newNoteObjectId:()=>new mongoose.Types.ObjectId()}),notesOrigin,now,lifetimeMs:60000});
   const internal=express.Router();
   internal.post(preparePath,express.raw({type:"application/json",limit:"1kb"}),async(req,res)=>{

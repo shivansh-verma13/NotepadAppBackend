@@ -4,26 +4,25 @@ import { randomBytes } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { get } from "node:http";
 import { hash } from "bcrypt";
-import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../../app.js";
 import { readConfig } from "../../utils/config.js";
 import { createRateLimit } from "../../utils/rate-limit.js";
 import { UserModel } from "../../models/user.js";
 import { connectToDatabase, disconnectFromDatabase } from "../../db/connections.js";
+import { PLACES, startDatabase } from "./helpers.js";
 
 const origin = "http://localhost:3000";
 
-test("real local MongoDB: session revocation, password rules and limits shared between servers", { timeout: 180000 }, async t => {
-  const mongo = await MongoMemoryServer.create();
-  t.after(() => mongo.stop());
+for (const [where, place] of PLACES) test(`real local MongoDB: session revocation, password rules and limits shared between servers (${where})`, { timeout: 180000 }, async t => {
+  const mongoUri = await startDatabase(t);
   const secret = () => randomBytes(32).toString("hex");
   process.env.JWT_SECRET = secret();
-  const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: mongo.getUri(), JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
+  const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: mongoUri, JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
   await connectToDatabase(settings.mongoUrl);
   t.after(() => disconnectFromDatabase());
 
   async function start(extra = {}) {
-    const server = createApp({ ...settings, ...extra }).listen(0, "127.0.0.1");
+    const server = createApp({ ...settings, ...extra }, { newAccountStore: place }).listen(0, "127.0.0.1");
     await new Promise(resolve => server.once("listening", resolve));
     const close = () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); });
     t.after(close);
@@ -59,8 +58,11 @@ test("real local MongoDB: session revocation, password rules and limits shared b
   assert.equal((await first.call("/notes/all-notes", { method: "GET", cookie: a })).status, 401);
   assert.equal((await first.call("/user/logout", { body: {}, cookie: a })).status, 200);
   assert.equal(await auth(first, copy), 200);
-  const ttl = (await UserModel.db.db.collection("revoked_sessions").indexes()).find(index => index.name === "revoked_sessions_ttl");
-  assert.equal(ttl.expireAfterSeconds, 0);
+  // The expiry index is made once per process, so only the first database gets it.
+  if (place === PLACES[0][1]) {
+    const ttl = (await UserModel.db.db.collection("revoked_sessions").indexes()).find(index => index.name === "revoked_sessions_ttl");
+    assert.equal(ttl.expireAfterSeconds, 0);
+  }
 
   // Log out everywhere ends every session, but only for that account.
   const b = cookieOf(await signIn("new-owner", "twelve chars"));

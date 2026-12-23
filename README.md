@@ -50,3 +50,38 @@ Verification and password-reset emails share two limits, enforced together befor
 To lower the total or deliberately raise it, set `NOTES_RECOVERY_DAILY_SEND_CAP` on the backend to a plain integer from **1 to 50**. Omit it for the default. An invalid value disables email sends without disabling saved recovery codes. Keep this configuration and `COOKIE_SECRET` the same across all backend instances for shared recipient keys; rotating that secret changes the hourly recipient keys, but does not reset the global daily cap.
 
 The existing MongoDB principal needs ordinary write and index-creation access to the dedicated `notes_recovery_send_budget` collection. On first use, Notes explicitly ensures a TTL index on `expiresAt` (no automatic schema indexing). Counters store no recipient addresses, links, or tokens: only per-hour keyed hashes and counts. One document per UTC day expires after the following UTC day; MongoDB TTL deletion is asynchronous. If MongoDB or index creation fails, email sends fail closed; reset requests still give the same generic response and saved codes still work. Verify using a synthetic mailbox only; do not load-test against the live provider.
+
+## Note storage and moving notes
+
+`users.notesStore` says where an account's notes are: missing means inside the user document, `2` means the `notes` collection. New accounts keep notes in the user document until `NOTES_NEW_ACCOUNT_STORE=collection` is set. `users.movedAt` records when an account moved, or signed up into the collection. Saving notes in that collection and deleting any account use transactions, so MongoDB must be a replica set (Atlas is; a local server needs `--replSet` and `rs.initiate()`).
+
+Nothing moves by itself. The scripts read `MONGODB_URL` from the shell only, not from `.env`. Without `--apply` they do the full work inside a transaction, check it, cancel it and print counts.
+
+1. Take a database backup and prove it restores.
+2. Set `NOTES_REGISTRATION_PAUSED=true`, leave `NOTES_NEW_ACCOUNT_STORE` unset, deploy this code and wait until no older server is running: older code does not know the flag, so a save through it on a moved account would be lost from view.
+3. `node scripts/create-indexes.mjs`, then again with `--apply` (builds `owner_notes`). Build it before anything uses the collection.
+4. `node scripts/move-notes.mjs` (dry run of every account; this also proves transactions work).
+5. `node scripts/move-notes.mjs --apply --username <made-up account>`, check it in the app, then the same for your own account.
+6. `node scripts/move-notes.mjs --apply --all`, then run step 4 again: it should find 0.
+7. Set `NOTES_NEW_ACCOUNT_STORE=collection` and restart every server.
+8. To open sign-up, set `NOTES_TURNSTILE_SECRET` and `NOTES_REGISTRATION_PAUSED=false`.
+
+A run stops at the first account that does not match and leaves it unchanged. If a run is killed, wait a minute (MongoDB holds the unfinished transaction for up to 60 seconds) and run it again.
+
+The move leaves the old `notes` array in place. Deleting a note also removes it there. After at least 14 days, and only after a verified backup, empty the old arrays with `node scripts/clear-old-notes.mjs` (dry run), then with `--apply --all`. It only touches accounts that moved more than 14 days ago.
+
+### Going back
+
+1. Set `NOTES_REGISTRATION_PAUSED=true` and remove `NOTES_NEW_ACCOUNT_STORE` on every server.
+2. `node scripts/move-notes-back.mjs` (dry run), then with `--apply --all`. It replaces each old array with the current notes and deletes that account's rows in the same transaction.
+3. Run step 2 again: it should find 0. Only then deploy older code.
+
+The run stops if an old array holds a note newer than `movedAt` that is not in the collection: an older server saved it after the move. Copy that note from the account's `users.notes` somewhere safe, add it again in the app, remove it from the array, then run again.
+
+## Sign-up limits and browser check
+
+`NOTES_MAX_ACCOUNTS` (default 1000) and `NOTES_MAX_LIBRARY_CHARS` (default 1,000,000 characters of note text) are enforced by the server. A library already over the limit can still be read, shortened and deleted from.
+
+Sign-up is also limited to `NOTES_SIGNUPS_PER_DAY` (default 5) per network address per day. In production registration stays paused without `NOTES_TURNSTILE_SECRET`, whatever `NOTES_REGISTRATION_PAUSED` says.
+
+With `NOTES_TURNSTILE_SECRET` set, `POST /notepad/user/register` needs a `turnstileToken` made with action `sign-up`, and `POST /notepad/user/login` needs one made with action `sign-in` after 5 failures for that username in 15 minutes. The token's hostname must match `FRONTEND_ORIGINS`. Cloudflare's test keys report another hostname and no action, so they are refused; use a real widget with `localhost` allowed for local checks. Failures are `403 turnstile-required`, `403 turnstile-failed` and `503 turnstile-unavailable` in the `status` field.

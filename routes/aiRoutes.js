@@ -10,6 +10,7 @@ import { createMeter } from "../controllers/ai-meter.js";
 import { askNotes } from "../controllers/ask-service.js";
 import { tidyText } from "../controllers/tidy-service.js";
 import { isJpeg, MAX_PHOTO_BYTES, readPhoto } from "../controllers/photo-service.js";
+import { createNoteStore } from "../controllers/note-store.js";
 
 const onlyKeys = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value)
   && Object.keys(value).every(key => keys.includes(key));
@@ -105,8 +106,7 @@ export function createAiRouter({ config = { enabled: false, audience: "off" }, a
       model: config.textModel, style: config.askStyle,
       loadNotes: async () => {
         try {
-          const user = await UserModel.findById(owner, { "notes._id": 1, "notes.title": 1, "notes.content": 1, "notes.revision": 1 }).lean();
-          return user?.notes ?? [];
+          return await createNoteStore().list(owner, { lean: true, fields: { title: 1, content: 1, revision: 1 } }) ?? [];
         } catch { throw new AiFailure("unavailable"); }
       },
     });

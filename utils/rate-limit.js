@@ -34,9 +34,9 @@ export function createRateLimitStore(database = () => (UserModel.db.readyState =
   };
 }
 
-const sharedStore = createRateLimitStore();
+export const sharedStore = createRateLimitStore();
 
-async function claim(collection, id, limit, resetAt) {
+export async function claim(collection, id, limit, resetAt) {
   const filter = { _id: id, count: { $lt: limit } };
   const update = { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(resetAt) } };
   let result;

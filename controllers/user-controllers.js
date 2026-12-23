@@ -3,9 +3,10 @@ import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
 import { createToken } from "../utils/token-manager.js";
 import { revokeSession } from "../utils/revoked-sessions.js";
-import { removeNoteData, removeUsageData } from "../utils/account-data.js";
+import { deleteAccount, removeUsageData } from "../utils/account-data.js";
 import { NEW_PASSWORD_MIN } from "../utils/validators.js";
 import { hashPassword, needsRehash, unknownUserHash } from "../utils/password.js";
+import { MOVED } from "./note-store.js";
 
 const emailRecoveryCapability = req => req.app?.locals?.emailRecoveryEnabled ? { emailRecoveryEnabled: true } : {};
 
@@ -15,14 +16,29 @@ function issueSession(req, res, user) {
   });
 }
 
+const accountsFull = res => res.status(403).json({ status: "accounts-full", message: "Sign-up is full right now." });
+
 export const userRegister = async (req, res) => {
   try {
-    const { name, username, password } = req.body;
+    const { name, username, password, turnstileToken } = req.body;
+    const { turnstile, maxAccounts, newAccountStore } = req.app?.locals ?? {};
+    const refused = await turnstile?.verify(req, turnstileToken, "sign-up");
+    if (refused) return res.status(refused.status).json(refused.body);
     if (await UserModel.findOne({ username }).select("_id")) {
       return res.status(409).json({ message: "Username is unavailable" });
     }
-    const user = new UserModel({ name, username, password: await hashPassword(password) });
+    if (maxAccounts && await UserModel.countDocuments() >= maxAccounts) return accountsFull(res);
+    const user = new UserModel({ name, username, password: await hashPassword(password),
+      ...(newAccountStore === MOVED && { notesStore: MOVED, movedAt: new Date(), noteCount: 0, noteChars: 0 }) });
     await user.save();
+    if (maxAccounts) {
+      // Count again with this account in. Sign-ups running together can refuse each
+      // other at the limit, but can never pass it.
+      let fits = false;
+      try { fits = await UserModel.countDocuments() <= maxAccounts; }
+      finally { if (!fits) await UserModel.deleteOne({ _id: user._id }); }
+      if (!fits) return accountsFull(res);
+    }
     issueSession(req, res, user);
     return res.status(201).json({ message: "Created User", userName: user.name, ...emailRecoveryCapability(req) });
   } catch (error) {
@@ -37,11 +53,15 @@ export const userRegister = async (req, res) => {
 export const userLogin = async (req, res) => {
   try {
     const { username, password, accountId } = req.body;
+    // After repeated failures for one username, a browser check is needed. Nobody is locked out.
+    const attempt = await req.app.locals.turnstile?.loginAttempt(req, username, req.body.turnstileToken);
+    if (attempt?.refused) return res.status(attempt.refused.status).json(attempt.refused.body);
     const user = await UserModel.findOne({ username, ...(accountId ? { _id: accountId } : {}) }).select("name username password +sessionVersion");
     const matches = await compare(password, user?.password ?? await unknownUserHash);
     if (!user || !matches) {
-      return res.status(401).json({ message: "Incorrect password or username" });
+      return res.status(401).json({ message: "Incorrect password or username", ...(attempt?.checkNext && { turnstile: "required" }) });
     }
+    await attempt?.succeeded();
     if (needsRehash(user.password)) {
       // Best effort: sign-in succeeds either way. The filter lets a concurrent change win.
       try { await UserModel.updateOne({ _id: user._id, password: user.password }, { $set: { password: await hashPassword(password) } }); }
@@ -134,9 +154,7 @@ export const deleteOwnAccount = async (req, res, next) => {
     const versionFilter = sessionVersion === 0
       ? { $or: [{ sessionVersion: 0 }, { sessionVersion: { $exists: false } }] }
       : { sessionVersion };
-    await removeNoteData(id);
-    const result = await UserModel.deleteOne({ _id: id, password: user.password, ...versionFilter });
-    if (result.deletedCount !== 1) {
+    if (!await deleteAccount({ _id: id, password: user.password, ...versionFilter })) {
       return res.status(409).json({ message: "Account changed. Sign in and try again." });
     }
     await removeUsageData(id);

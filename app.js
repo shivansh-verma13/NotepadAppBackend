@@ -10,11 +10,20 @@ import mongoose from "mongoose";
 import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
 import { createRateLimit } from "./utils/rate-limit.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
+import { createTurnstile } from "./utils/turnstile.js";
 
-export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai } = {}) {
+export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
+  app.locals.maxAccounts = settings.maxAccounts;
+  app.locals.maxLibraryChars = settings.maxLibraryChars;
+  // Tests choose the place directly; servers take it from NOTES_NEW_ACCOUNT_STORE.
+  app.locals.newAccountStore = newAccountStore ?? settings.newAccountStore;
+  if (settings.turnstileSecret) {
+    app.locals.turnstile = createTurnstile({ secret: settings.turnstileSecret, origins: settings.origins,
+      limitSecret: settings.limitSecret, fetchRequest: turnstileFetch });
+  }
   app.use(compression());
   if (publicNotesExport) app.use(publicNotesExport.internal);
   app.use("/notepad", proxyBoundary(settings.proxySecret));
@@ -41,6 +50,10 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   const userLimit = (name, windows) => createRateLimit({
     name, windows, secret: settings.limitSecret, keyOf: (_req, res) => res.locals.jwtData.id.toLowerCase(),
     message: "Too many requests. Please wait and try again.",
+  });
+  app.locals.signUpLimit = createRateLimit({
+    name: "sign-up", windows: [{ limit: settings.signUpsPerDay, windowMs: 24 * 60 * 60 * 1000 }], maxKeys, now,
+    secret: settings.limitSecret, message: "Too many sign-ups from this network. Please try again tomorrow.",
   });
   app.locals.accountLimit = userLimit("account", [{ limit: 10, windowMs: 15 * 60 * 1000 }]);
   app.locals.noteLimits = {

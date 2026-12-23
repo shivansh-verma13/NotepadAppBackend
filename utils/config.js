@@ -39,9 +39,30 @@ export function readConfig(env = process.env) {
   if (!["true", "false"].includes(registrationPaused)) {
     throw new Error("NOTES_REGISTRATION_PAUSED must be true or false");
   }
+  // Turn on "collection" only after every server runs code that knows users.notesStore.
+  const newAccountStore = env.NOTES_NEW_ACCOUNT_STORE?.trim() || "embedded";
+  if (!["embedded", "collection"].includes(newAccountStore)) {
+    throw new Error("NOTES_NEW_ACCOUNT_STORE must be embedded or collection");
+  }
+  // Unset means Turnstile is off. Production never opens sign-up without it.
+  const turnstileSecret = env.NOTES_TURNSTILE_SECRET?.trim() || undefined;
+  const uncheckedSignUp = production && !turnstileSecret;
+  if (uncheckedSignUp && registrationPaused === "false") {
+    console.warn("Registration stays paused: NOTES_TURNSTILE_SECRET is not set");
+  }
+  const positive = (name, fallback) => {
+    const value = env[name]?.trim() || String(fallback);
+    if (!/^[1-9]\d{0,8}$/.test(value)) throw new Error(`${name} must be a positive whole number`);
+    return Number(value);
+  };
   return {
+    turnstileSecret,
+    newAccountStore: newAccountStore === "collection" ? 2 : 1,
+    signUpsPerDay: positive("NOTES_SIGNUPS_PER_DAY", 5),
+    maxAccounts: positive("NOTES_MAX_ACCOUNTS", 1000),
+    maxLibraryChars: positive("NOTES_MAX_LIBRARY_CHARS", 1000000),
     production, origins, port, mongoUrl: env.MONGODB_URL, cookieSecret: env.COOKIE_SECRET, proxySecret, limitSecret,
-    registrationPaused: registrationPaused === "true",
+    registrationPaused: registrationPaused === "true" || uncheckedSignUp,
     cookieOptions: { httpOnly: true, signed: true, path: "/", secure: production, sameSite },
   };
 }

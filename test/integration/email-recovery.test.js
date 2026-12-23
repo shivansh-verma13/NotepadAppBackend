@@ -2,20 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { hash } from "bcrypt";
-import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../../app.js";
 import { readConfig } from "../../utils/config.js";
 import { UserModel } from "../../models/user.js";
 import { connectToDatabase, disconnectFromDatabase } from "../../db/connections.js";
+import { startDatabase } from "./helpers.js";
 
 test("verified-email lifecycle with captured mail and MongoDB", { timeout: 180000 }, async t => {
-  const db = await MongoMemoryServer.create();
-  t.after(() => db.stop());
+  const dbUri = await startDatabase(t);
   const secret = () => randomBytes(32).toString("hex");
   process.env.JWT_SECRET = secret();
   const origin = "http://localhost:3000";
   const emailOrigin = "https://notes.example.test";
-  const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: db.getUri(), JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
+  const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: dbUri, JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
   await connectToDatabase(settings.mongoUrl);
   t.after(() => disconnectFromDatabase());
   const sent = [];

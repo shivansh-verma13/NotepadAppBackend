@@ -2,17 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { MongoClient } from "mongodb";
-import { MongoMemoryServer } from "mongodb-memory-server";
 import { createRecoverySendBudget } from "../../utils/recovery-send-budget.js";
+import { startDatabase } from "./helpers.js";
 
 test("Mongo budget shares atomic daily and hourly caps across instances and retains bounded hashed keys", { timeout: 180000 }, async t => {
-  const mongo = await MongoMemoryServer.create();
-  t.after(() => mongo.stop());
-  const db = new MongoClient(mongo.getUri());
+  const mongoUri = await startDatabase(t);
+  const db = new MongoClient(mongoUri);
   await db.connect();
   t.after(() => db.close());
   const collection = db.db("synthetic").collection("recoveryBudget");
-  const secondClient = new MongoClient(mongo.getUri());
+  const secondClient = new MongoClient(mongoUri);
   await secondClient.connect();
   t.after(() => secondClient.close());
   const collection2 = secondClient.db("synthetic").collection("recoveryBudget");

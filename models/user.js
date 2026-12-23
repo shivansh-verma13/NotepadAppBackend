@@ -36,6 +36,13 @@ const userSchema = new mongoose.Schema({
   pendingRecoveryEmail: { type: recoveryChallengeSchema, select: false },
   emailReset: { type: recoveryChallengeSchema, select: false },
   notes: [noteSchema],
+  // 2 means the notes collection holds this account's notes; see controllers/note-store.js.
+  notesStore: { type: Number },
+  // When the collection took over. Newer notes in the old array were written by an older server.
+  movedAt: { type: Date },
+  noteCount: { type: Number },
+  noteChars: { type: Number },
+  noteWrites: { type: Number },
   aiConsent: { ask: consentSchema, photo: consentSchema, tidy: consentSchema },
   aiInvited: { type: Boolean },
   noteCreates: [{

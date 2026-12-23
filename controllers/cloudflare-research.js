@@ -2,6 +2,7 @@ import { UserModel } from "../models/user.js";
 import { readAiConfig } from "../utils/ai-access.js";
 import { createQuota } from "../utils/ai-quota.js";
 import { ProviderRejected } from "./workers-ai.js";
+import { createNoteStore } from "./note-store.js";
 
 const model = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 const maxResponseBytes = 32_000;
@@ -135,8 +136,7 @@ export function createCloudflareResearch(env = process.env, {
     ownerId,
     timeoutMs: 10000,
     async readOwnedNotes(owner) {
-      const user = await users.findById(owner, { "notes._id": 1, "notes.content": 1, "notes.revision": 1 }).lean();
-      return user?.notes ?? [];
+      return await createNoteStore(users).list(owner, { lean: true, fields: { content: 1, revision: 1 } }) ?? [];
     },
     // Counts against the same daily allowance as Ask. No count, no call.
     async reserve() {

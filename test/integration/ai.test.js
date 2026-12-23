@@ -4,10 +4,10 @@ import { request } from "node:http";
 import { UserModel } from "../../models/user.js";
 import { createQuota } from "../../utils/ai-quota.js";
 import { DEFAULT_MODEL, ProviderRejected } from "../../controllers/workers-ai.js";
-import { startWorld } from "./helpers.js";
+import { PLACES, startWorld } from "./helpers.js";
 
-test("real local MongoDB: AI access, consent, quotas, limits and uploads with a fake model", { timeout: 180000 }, async t => {
-  const { start } = await startWorld(t);
+for (const [where, place] of PLACES) test(`real local MongoDB: AI access, consent, quotas, limits and uploads with a fake model (${where})`, { timeout: 180000 }, async t => {
+  const { start } = await startWorld(t, place);
   const config = { enabled: true, audience: "owner", ownerId: undefined, dailyNeurons: 9000, textModel: DEFAULT_MODEL, visionModel: DEFAULT_MODEL, askStyle: "checked" };
   const seen = [];
   const logs = [];

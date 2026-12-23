@@ -1,7 +1,7 @@
 import express from "express";
-import { UserModel } from "../models/user.js";
 import { LooseEndMarkModel } from "../models/loose-end-mark.js";
 import { verifySession } from "../utils/token-manager.js";
+import { createNoteStore } from "../controllers/note-store.js";
 
 export const MAX_MARKS = 2000;
 const looseEndRoutes = express.Router();
@@ -29,7 +29,7 @@ looseEndRoutes.patch("/done", verifySession, limit("write"), async (req, res, ne
     const ownerId = res.locals.jwtData.id.toLowerCase();
     const note = noteId.toLowerCase();
     // Someone else's note and a missing note look the same.
-    if (!await UserModel.exists({ _id: ownerId, "notes._id": note })) return res.status(404).json({ message: "Note not found" });
+    if (!await createNoteStore().has(ownerId, note)) return res.status(404).json({ message: "Note not found" });
     const id = `${ownerId}:${note}:${key}`;
     if (!done) await LooseEndMarkModel.deleteOne({ _id: id, ownerId });
     else {

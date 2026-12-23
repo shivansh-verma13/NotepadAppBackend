@@ -23,7 +23,9 @@ const accountLimit = (req, res, next) => req.app.locals.accountLimit(req, res, n
 userRoutes.post("/recovery-code", verifySession, accountLimit, enrollRecovery);
 userRoutes.post("/password-reset", resetPassword);
 userRoutes.post("/login", validate(loginValidator), userLogin);
-userRoutes.post("/register", validate(registerValidator), userRegister);
+// Counted per address per day; a form that fails validation does not count.
+const signUpLimit = (req, res, next) => req.app.locals.signUpLimit(req, res, next);
+userRoutes.post("/register", validate(registerValidator), signUpLimit, userRegister);
 userRoutes.get("/auth", verifySession, verifyUser);
 userRoutes.post("/delete-account", verifySession, accountLimit, deleteOwnAccount);
 userRoutes.post("/logout", userLogout);

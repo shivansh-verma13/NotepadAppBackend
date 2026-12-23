@@ -4,10 +4,10 @@ import { randomUUID, createHash } from "node:crypto";
 import { hash, getRounds } from "bcrypt";
 import { UserModel } from "../../models/user.js";
 import { LooseEndMarkModel } from "../../models/loose-end-mark.js";
-import { startWorld } from "./helpers.js";
+import { PLACES, notesOf, startWorld } from "./helpers.js";
 
-test("real local MongoDB: one-note replies, finished marks, two accounts and account changes", { timeout: 180000 }, async t => {
-  const { start } = await startWorld(t);
+for (const [where, place] of PLACES) test(`real local MongoDB: one-note replies, finished marks, two accounts and account changes (${where})`, { timeout: 180000 }, async t => {
+  const { start } = await startWorld(t, place);
   const server = await start();
   const { call, register } = server;
   const a = await register("replies-a");
@@ -24,7 +24,7 @@ test("real local MongoDB: one-note replies, finished marks, two accounts and acc
   const retried = await send(a, "POST", "/notes/newNote", draft);
   assert.equal(retried.status, 201);
   assert.equal(retried.body.note._id, noteId);
-  assert.equal((await UserModel.findById(owner._id)).notes.length, 1);
+  assert.equal((await notesOf(owner._id)).length, 1);
 
   // Old clients keep the full list, including when retrying.
   const legacy = { title: "Other", content: "text", createKey: `${Date.now()}.${randomUUID()}` };
@@ -85,8 +85,8 @@ test("real local MongoDB: one-note replies, finished marks, two accounts and acc
   assert.deepEqual((await usage.find().toArray()).map(row => row._id).sort(), ["g:2026-01-01", `u:${otherId}:2026-01-01`]);
 });
 
-test("real local MongoDB: password change clears the recovery code, account actions share a limit, weak hashes upgrade", { timeout: 180000 }, async t => {
-  const { start } = await startWorld(t);
+for (const [where, place] of PLACES) test(`real local MongoDB: password change clears the recovery code, account actions share a limit, weak hashes upgrade (${where})`, { timeout: 180000 }, async t => {
+  const { start } = await startWorld(t, place);
   const { call, register } = await start();
   const a = await register("secure-a");
   const b = await register("secure-b");

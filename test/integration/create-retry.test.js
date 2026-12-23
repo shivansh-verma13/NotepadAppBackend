@@ -2,23 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../../app.js';
 import { readConfig } from '../../utils/config.js';
 import { connectToDatabase, disconnectFromDatabase } from '../../db/connections.js';
 import { UserModel } from '../../models/user.js';
+import { PLACES, notesOf, seedNotes, startDatabase } from "./helpers.js";
 
 const windowMs = 24 * 60 * 60 * 1000;
 const key = (time = Date.now()) => `${time}.${randomUUID()}`;
 
-test('real synthetic Mongo/HTTP: lost create response, concurrent retries, persistence, ownership and bounded receipts', {timeout:180000}, async t => {
-  const mongo = await MongoMemoryServer.create({instance:{dbName:'notes_retry_synthetic'}});
-  t.after(()=>mongo.stop());
+for (const [where, place] of PLACES) test(`real synthetic Mongo/HTTP: lost create response, concurrent retries, persistence, ownership and bounded receipts (${where})`, {timeout:180000}, async t => {
+  const mongoUri = await startDatabase(t, "notes_retry_synthetic");
   process.env.JWT_SECRET = randomBytes(32).toString('hex');
-  const config = readConfig({...process.env,NODE_ENV:'test',MONGODB_URL:mongo.getUri(),COOKIE_SECRET:randomBytes(32).toString('hex'),FRONTEND_ORIGINS:'http://localhost:3000'});
+  const config = readConfig({...process.env,NODE_ENV:'test',MONGODB_URL:mongoUri,COOKIE_SECRET:randomBytes(32).toString('hex'),FRONTEND_ORIGINS:'http://localhost:3000'});
   await connectToDatabase(config.mongoUrl);
   t.after(()=>disconnectFromDatabase());
-  const server = createApp(config).listen(0,'127.0.0.1');
+  const server = createApp(config, { newAccountStore: place }).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -48,7 +47,7 @@ test('real synthetic Mongo/HTTP: lost create response, concurrent retries, persi
   t.after(()=>new Promise(resolve=>proxy.close(resolve)));
   await assert.rejects(fetch(`http://127.0.0.1:${proxy.address().port}`,{method:'POST',headers:headers(cookie),body:JSON.stringify(draft),signal:AbortSignal.timeout(1000)}),error=>error.name==='TimeoutError');
   assert.equal(committedBeforeTimeout,true);
-  assert.equal((await UserModel.findById(owner._id)).notes.length,1);
+  assert.equal((await notesOf(owner._id)).length,1);
   await disconnectFromDatabase(); await connectToDatabase(config.mongoUrl);
   const retries = await Promise.all(Array.from({length:6},()=>request('/notes/newNote','POST',draft,cookie)));
   for (const response of retries) {
@@ -59,13 +58,14 @@ test('real synthetic Mongo/HTTP: lost create response, concurrent retries, persi
     assert.equal('noteCreates' in result,false);
   }
   let saved = await UserModel.findById(owner._id);
-  assert.equal(saved.notes.length,1); assert.equal(saved.noteCreates.length,1);
+  assert.equal((await notesOf(owner._id)).length,1); assert.equal(saved.noteCreates.length,1);
   const receipt = saved.noteCreates[0].toObject();
   assert.equal(receipt.hash.length,64); assert.equal('content' in receipt,false);
   assert.equal((await request('/notes/newNote','POST',{...draft,content:'Different'},cookie)).status,409);
   assert.equal((await request('/notes/newNote','POST',draft,otherCookie)).status,201);
-  assert.equal((await UserModel.findOne({username:'retry-other'})).notes.length,1);
-  const noteID = saved.notes[0]._id.toString();
+  const otherId = (await UserModel.findOne({username:'retry-other'}))._id;
+  assert.equal((await notesOf(otherId)).length,1);
+  const noteID = (await notesOf(owner._id))[0]._id.toString();
   assert.equal((await request('/notes/updateNote','PATCH',{noteID,content:'Edited'},cookie)).status,200);
   assert.equal((await (await request('/notes/newNote','POST',draft,cookie)).json()).notes[0].content,'Edited');
   assert.equal((await request(`/notes/deleteNote/${noteID}`,'DELETE',undefined,cookie)).status,200);
@@ -75,7 +75,7 @@ test('real synthetic Mongo/HTTP: lost create response, concurrent retries, persi
   await UserModel.updateOne({_id:owner._id},{$set:{noteCreates:receipts}});
   assert.equal((await request('/notes/newNote','POST',{...draft,createKey:key()},cookie)).status,429);
   assert.equal((await request('/notes/newNote','POST',draft,cookie)).status,201);
-  assert.equal((await UserModel.findById(owner._id)).notes.length,0);
+  assert.equal((await notesOf(owner._id)).length,0);
   // Pruning permits new work, but an old key remains invalid after its receipt is gone.
   receipts[1]={...receipt,key:key(Date.now()-windowMs-10000),issuedAt:Date.now()-windowMs-10000};
   const expiredKey=receipts[1].key;
@@ -85,16 +85,17 @@ test('real synthetic Mongo/HTTP: lost create response, concurrent retries, persi
   assert.deepEqual(capacityRace.map(response=>response.status).sort(),[201,429]);
   assert.equal((await request('/notes/newNote','POST',{...draft,createKey:expiredKey},cookie)).status,400);
   saved=await UserModel.findById(owner._id);
-  assert.equal(saved.noteCreates.length,1000); assert.equal(saved.notes.length,1);
+  assert.equal(saved.noteCreates.length,1000); assert.equal((await notesOf(owner._id)).length,1);
   // Race first attempts, rather than only replays of an already-written receipt.
   const firstRace={...draft,createKey:key()};
   const raced=await Promise.all(Array.from({length:6},()=>request('/notes/newNote','POST',firstRace,otherCookie)));
   for(const response of raced) assert.equal(response.status,201);
   const other=await UserModel.findOne({username:'retry-other'});
-  assert.equal(other.notes.length,2);assert.equal(other.noteCreates.length,2);
+  assert.equal((await notesOf(otherId)).length,2);assert.equal(other.noteCreates.length,2);
   // Replays succeed at the note cap; new distinct keys still respect the cap.
-  await UserModel.updateOne({_id:owner._id},{$set:{notes:Array.from({length:200},()=>({title:'Cap fixture',content:'Synthetic'})),noteCreates:[receipt]}});
+  await seedNotes(owner._id,Array.from({length:200},()=>({title:'Cap fixture',content:'Synthetic'})),{replace:true});
+  await UserModel.updateOne({_id:owner._id},{$set:{noteCreates:[receipt]}});
   assert.equal((await request('/notes/newNote','POST',draft,cookie)).status,201);
   assert.equal((await request('/notes/newNote','POST',{...draft,createKey:key()},cookie)).status,409);
-  assert.equal((await UserModel.findById(owner._id)).notes.length,200);
+  assert.equal((await notesOf(owner._id)).length,200);
 });
