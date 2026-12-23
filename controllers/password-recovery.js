@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { compare, hash } from "bcrypt";
+import { compare } from "bcrypt";
 import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
+import { NEW_PASSWORD_MIN } from "../utils/validators.js";
+import { hashPassword } from "../utils/password.js";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
-const passwordFits = value => typeof value === "string" && value.length >= 6 && Buffer.byteLength(value) <= 72;
+const passwordFits = (value, minimum = 6) => typeof value === "string" && value.length >= minimum && Buffer.byteLength(value) <= 72;
 const resetFailure = res => res.status(400).json({ message: "Recovery code is invalid or has already been used." });
 
 export async function enrollRecovery(req, res, next) {
@@ -30,7 +32,7 @@ export async function resetPassword(req, res, next) {
   res.set("Cache-Control", "no-store");
   try {
     const { code, newPassword } = req.body ?? {};
-    if (!passwordFits(newPassword)) return res.status(422).json({ message: "Invalid new password." });
+    if (!passwordFits(newPassword, NEW_PASSWORD_MIN)) return res.status(422).json({ message: `Use at least ${NEW_PASSWORD_MIN} characters and no more than 72 UTF-8 bytes.` });
     if (typeof code !== "string" || code.length > 80) return resetFailure(res);
     const value = code.trim();
     if (!/^[a-f0-9]{24}\.[A-Za-z0-9_-]{43}$/.test(value)) return resetFailure(res);
@@ -38,7 +40,7 @@ export async function resetPassword(req, res, next) {
     if (!(await UserModel.exists(filter))) return resetFailure(res);
     const replacementCode = value.slice(0, 24) + "." + randomBytes(32).toString("base64url");
     const result = await UserModel.updateOne(filter, {
-      $set: { password: await hash(newPassword, 12), recoveryDigest: digest(replacementCode) }, $inc: { sessionVersion: 1 },
+      $set: { password: await hashPassword(newPassword), recoveryDigest: digest(replacementCode) }, $inc: { sessionVersion: 1 },
       $unset: { emailReset: 1, pendingRecoveryEmail: 1 },
     });
     if (result.matchedCount !== 1) return resetFailure(res);

@@ -21,6 +21,11 @@ const recoveryChallengeSchema = new mongoose.Schema({
   expiresAt: { type: Date, required: true },
 }, { _id: false });
 
+const consentSchema = new mongoose.Schema({
+  version: { type: Number, required: true },
+  at: { type: Date, required: true },
+}, { _id: false });
+
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   username: { type: String, required: true },
@@ -31,11 +36,14 @@ const userSchema = new mongoose.Schema({
   pendingRecoveryEmail: { type: recoveryChallengeSchema, select: false },
   emailReset: { type: recoveryChallengeSchema, select: false },
   notes: [noteSchema],
+  aiConsent: { ask: consentSchema, photo: consentSchema, tidy: consentSchema },
+  aiInvited: { type: Boolean },
   noteCreates: [{
     _id: false,
     key: { type: String, required: true },
     hash: { type: String, required: true },
     issuedAt: { type: Number, required: true },
+    noteId: { type: mongoose.Schema.Types.ObjectId },
   }],
 });
 

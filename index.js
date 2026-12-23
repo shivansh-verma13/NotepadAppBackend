@@ -2,6 +2,8 @@ import "dotenv/config";
 import {openPublicNotesExport} from "./meeting-note/public-notes-runtime.mjs";
 import { loadCloudflareResearch } from "./controllers/cloudflare-research.js";
 import { createApp } from "./app.js";
+import { loadAiConfig } from "./utils/ai-access.js";
+import { createWorkersAI } from "./controllers/workers-ai.js";
 import { readConfig } from "./utils/config.js";
 import { connectToDatabase, disconnectFromDatabase } from "./db/connections.js";
 
@@ -12,7 +14,9 @@ async function startServer() {
   let publicNotesExport;
   try { publicNotesExport = await openPublicNotesExport(settings); }
   catch { console.warn("Meeting export unavailable"); }
-  const server = createApp(settings, { liveResearch, publicNotesExport }).listen(settings.port, () => console.log("Notes API ready"));
+  const config = await loadAiConfig();
+  const ai = { config, adapter: config.enabled ? createWorkersAI(config) : undefined };
+  const server = createApp(settings, { liveResearch, publicNotesExport, ai }).listen(settings.port, () => console.log("Notes API ready"));
   server.on("error", async () => {
     console.error("Notes API could not listen");
     await disconnectFromDatabase();

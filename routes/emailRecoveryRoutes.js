@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import express from "express";
-import { compare, hash } from "bcrypt";
+import { compare } from "bcrypt";
 import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
-import { createAuthLimiter } from "../utils/auth-limiter.js";
+import { createRateLimit } from "../utils/rate-limit.js";
 import { createRecoverySendBudget, recoveryDailyLimit } from "../utils/recovery-send-budget.js";
 import { verifySession } from "../utils/token-manager.js";
+import { hashPassword } from "../utils/password.js";
 
 const TTL = 30 * 60 * 1000;
 const COOLDOWN = 3 * 60 * 1000;
@@ -149,9 +150,13 @@ export function createEmailRecoveryRouter(settings, fixture) {
       res.json({ enabled, email: u?.verifiedRecoveryEmail ?? null });
     } catch (error) { next(error); }
   });
-  const limit = (count) => createAuthLimiter({ ...settings.authLimit, limit: count });
+  const { windowMs, maxKeys, now: limitNow } = settings.authLimit ?? {};
+  const limit = (name, count) => createRateLimit({
+    name: `email-${name}`, windows: [{ limit: count, windowMs }], maxKeys, now: limitNow, secret: settings.limitSecret,
+    message: "Too many account attempts. Please try again later.",
+  });
 
-  router.post("/enroll", limit(6), verifySession, async (req, res, next) => {
+  router.post("/enroll", limit("enroll", 6), verifySession, (req, res, next) => req.app.locals.accountLimit(req, res, next), async (req, res, next) => {
     if (!enabled) return unavailable(res);
     const email = normalizeRecoveryEmail(req.body?.email);
     const password = req.body?.password;
@@ -186,7 +191,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     } catch (error) { return next(error); }
   });
 
-  router.post("/verify", limit(10), async (req, res, next) => {
+  router.post("/verify", limit("verify", 10), async (req, res, next) => {
     if (!enabled) return unavailable(res);
     const token = req.body?.token;
     if (!validToken(token)) return linkError(res);
@@ -222,7 +227,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     }
   }
 
-  router.post("/request-reset", limit(6), (req, res) => {
+  router.post("/request-reset", limit("request-reset", 6), (req, res) => {
     if (!enabled) return unavailable(res);
     const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
     const email = normalizeRecoveryEmail(req.body?.email);
@@ -237,7 +242,7 @@ export function createEmailRecoveryRouter(settings, fixture) {
     return accepted;
   });
 
-  router.post("/confirm-reset", limit(8), async (req, res, next) => {
+  router.post("/confirm-reset", limit("confirm-reset", 8), async (req, res, next) => {
     if (!enabled) return unavailable(res);
     const { token, newPassword } = req.body ?? {};
     if (!validToken(token)) return linkError(res);
@@ -245,11 +250,11 @@ export function createEmailRecoveryRouter(settings, fixture) {
     const filter = { _id: token.slice(0, 24), "emailReset.digest": digest(token), "emailReset.expiresAt": { $gt: new Date(now()) } };
     try {
       if (!(await UserModel.exists(filter))) return linkError(res);
-      const password = await hash(newPassword, 12);
+      const password = await hashPassword(newPassword);
       // Recheck expiry after work and atomically consume only the matching challenge.
       filter["emailReset.expiresAt"].$gt = new Date(now());
       const result = await UserModel.updateOne(filter, {
-        $set: { password }, $inc: { sessionVersion: 1 }, $unset: { emailReset: 1, pendingRecoveryEmail: 1 },
+        $set: { password }, $inc: { sessionVersion: 1 }, $unset: { emailReset: 1, pendingRecoveryEmail: 1, recoveryDigest: 1 },
       });
       if (!result.matchedCount) return linkError(res);
       res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions);

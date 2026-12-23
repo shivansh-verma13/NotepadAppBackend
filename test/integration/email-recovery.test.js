@@ -93,10 +93,12 @@ test("verified-email lifecycle with captured mail and MongoDB", { timeout: 18000
   assert.deepEqual(await requestLink({ username, email }), unknownMessage);
   assert.equal((await emailCall("enroll", { email: "other@example.test", password: oldPassword }, cookie)).status, 503);
   assert.equal(sent.length, 3);
+  await UserModel.collection.updateOne({ _id: owner._id }, { $set: { recoveryDigest: "made-up-old-code" } });
   const replies = await Promise.all([1, 2].map(() => emailCall("confirm-reset", { token: reset, newPassword })));
   assert.deepEqual(replies.map(result => result.status).sort(), [200, 400]);
   assert.equal((await emailCall("confirm-reset", { token: reset, newPassword })).status, 400);
   assert.equal((await request("user/auth", undefined, cookie)).status, 401);
   assert.equal((await login(oldPassword)).status, 401);
   assert.equal((await login(newPassword)).status, 200);
+  assert.equal((await UserModel.collection.findOne({ _id: owner._id })).recoveryDigest, undefined);
 });

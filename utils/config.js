@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 export function readConfig(env = process.env) {
   const production = env.NODE_ENV === "production";
   for (const name of ["JWT_SECRET", "COOKIE_SECRET"]) {
@@ -9,6 +11,13 @@ export function readConfig(env = process.env) {
   const proxySecret = env.NOTES_PROXY_SECRET;
   if ((production || proxySecret) && (typeof proxySecret !== "string" || proxySecret.length < 32)) {
     throw new Error("NOTES_PROXY_SECRET must contain at least 32 characters in production");
+  }
+  // A missing or short limit secret must not stop the API. The fallback is derived from the
+  // cookie secret, so every server and restart still counts under the same keys.
+  const limitSecret = env.NOTES_LIMIT_SECRET?.length >= 32 ? env.NOTES_LIMIT_SECRET
+    : createHmac("sha256", env.COOKIE_SECRET).update("notes-rate-limit-v1").digest("hex");
+  if (env.NOTES_LIMIT_SECRET && env.NOTES_LIMIT_SECRET.length < 32) {
+    console.warn("NOTES_LIMIT_SECRET is shorter than 32 characters and was ignored");
   }
   const origins = (env.FRONTEND_ORIGINS || (production ? "" : "http://localhost:3000"))
     .split(",").map(value => value.trim()).filter(Boolean);
@@ -31,7 +40,7 @@ export function readConfig(env = process.env) {
     throw new Error("NOTES_REGISTRATION_PAUSED must be true or false");
   }
   return {
-    production, origins, port, mongoUrl: env.MONGODB_URL, cookieSecret: env.COOKIE_SECRET, proxySecret,
+    production, origins, port, mongoUrl: env.MONGODB_URL, cookieSecret: env.COOKIE_SECRET, proxySecret, limitSecret,
     registrationPaused: registrationPaused === "true",
     cookieOptions: { httpOnly: true, signed: true, path: "/", secure: production, sameSite },
   };

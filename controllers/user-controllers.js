@@ -1,7 +1,11 @@
-import { compare, hash } from "bcrypt";
+import { compare } from "bcrypt";
 import { UserModel } from "../models/user.js";
 import { COOKIE_NAME } from "../utils/constants.js";
 import { createToken } from "../utils/token-manager.js";
+import { revokeSession } from "../utils/revoked-sessions.js";
+import { removeNoteData, removeUsageData } from "../utils/account-data.js";
+import { NEW_PASSWORD_MIN } from "../utils/validators.js";
+import { hashPassword, needsRehash, unknownUserHash } from "../utils/password.js";
 
 const emailRecoveryCapability = req => req.app?.locals?.emailRecoveryEnabled ? { emailRecoveryEnabled: true } : {};
 
@@ -17,7 +21,7 @@ export const userRegister = async (req, res) => {
     if (await UserModel.findOne({ username }).select("_id")) {
       return res.status(409).json({ message: "Username is unavailable" });
     }
-    const user = new UserModel({ name, username, password: await hash(password, 10) });
+    const user = new UserModel({ name, username, password: await hashPassword(password) });
     await user.save();
     issueSession(req, res, user);
     return res.status(201).json({ message: "Created User", userName: user.name, ...emailRecoveryCapability(req) });
@@ -34,8 +38,14 @@ export const userLogin = async (req, res) => {
   try {
     const { username, password, accountId } = req.body;
     const user = await UserModel.findOne({ username, ...(accountId ? { _id: accountId } : {}) }).select("name username password +sessionVersion");
-    if (!user || !(await compare(password, user.password))) {
+    const matches = await compare(password, user?.password ?? await unknownUserHash);
+    if (!user || !matches) {
       return res.status(401).json({ message: "Incorrect password or username" });
+    }
+    if (needsRehash(user.password)) {
+      // Best effort: sign-in succeeds either way. The filter lets a concurrent change win.
+      try { await UserModel.updateOne({ _id: user._id, password: user.password }, { $set: { password: await hashPassword(password) } }); }
+      catch { console.warn("A password hash could not be upgraded"); }
     }
     issueSession(req, res, user);
     return res.status(200).json({ message: "User Logged In!", name: user.name, ...emailRecoveryCapability(req) });
@@ -53,9 +63,54 @@ export const verifyUser = async (req, res) => {
 };
 
 // Clearing a stale/expired session is safe and idempotent; the write boundary still applies.
-export const userLogout = (req, res) => {
+export const userLogout = async (req, res) => {
+  try {
+    await revokeSession(req.signedCookies?.[COOKIE_NAME]);
+  } catch {
+    // Keep the cookie so that the person can retry and really end the session.
+    return res.status(503).json({ message: "Unable to log out. Please try again." });
+  }
   res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions);
   return res.status(200).json({ message: "User logged out" });
+};
+
+export const logoutEverywhere = async (req, res, next) => {
+  try {
+    await UserModel.updateOne({ _id: res.locals.jwtData.id }, { $inc: { sessionVersion: 1 } });
+    res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions);
+    return res.status(200).json({ message: "Logged out everywhere" });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const changePassword = async (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  const { password, newPassword } = req.body ?? {};
+  const fits = (value, minimum) => typeof value === "string" && value.length >= minimum && Buffer.byteLength(value) <= 72;
+  if (!fits(password, 6) || !fits(newPassword, NEW_PASSWORD_MIN) || Object.keys(req.body).length !== 2) {
+    return res.status(400).json({ message: `Enter your current password and a new one of at least ${NEW_PASSWORD_MIN} characters.` });
+  }
+  try {
+    const { id, sessionVersion = 0 } = res.locals.jwtData;
+    const user = await UserModel.findById(id).select("username password +sessionVersion").lean();
+    // 403, not 401: a mistyped password must not look like a signed-out session.
+    if (!user || sessionVersion !== (user.sessionVersion ?? 0) || !await compare(password, user.password)) {
+      return res.status(403).json({ message: "Current password is incorrect." });
+    }
+    const result = await UserModel.updateOne(
+      { _id: id, password: user.password, sessionVersion: user.sessionVersion ?? null },
+      { $set: { password: await hashPassword(newPassword) }, $inc: { sessionVersion: 1 },
+        $unset: { emailReset: 1, pendingRecoveryEmail: 1, recoveryDigest: 1 } });
+    if (result.matchedCount !== 1) {
+      return res.status(409).json({ message: "Account changed. Sign in and try again." });
+    }
+    issueSession(req, res, { ...user, sessionVersion: sessionVersion + 1 });
+    // The old recovery code is gone; the verified recovery email stays.
+    return res.status(200).json({ message: "Password changed", recoveryCodeCleared: true });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 export const deleteOwnAccount = async (req, res, next) => {
@@ -79,10 +134,12 @@ export const deleteOwnAccount = async (req, res, next) => {
     const versionFilter = sessionVersion === 0
       ? { $or: [{ sessionVersion: 0 }, { sessionVersion: { $exists: false } }] }
       : { sessionVersion };
+    await removeNoteData(id);
     const result = await UserModel.deleteOne({ _id: id, password: user.password, ...versionFilter });
     if (result.deletedCount !== 1) {
       return res.status(409).json({ message: "Account changed. Sign in and try again." });
     }
+    await removeUsageData(id);
     return res.clearCookie(COOKIE_NAME, req.app.locals.cookieOptions).sendStatus(204);
   } catch (error) {
     return next(error);

@@ -1,19 +1,21 @@
 import express from "express";
+import compression from "compression";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import router from "./routes/index.js";
 import { createEmailRecoveryRouter } from "./routes/emailRecoveryRoutes.js";
 import { createResearchRouter } from "./routes/researchRoutes.js";
+import { createAiRouter } from "./routes/aiRoutes.js";
 import mongoose from "mongoose";
 import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
-import { createAuthLimiter } from "./utils/auth-limiter.js";
+import { createRateLimit } from "./utils/rate-limit.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
-import { createQaCleanupRouter } from "./routes/qa-cleanup.js";
 
-export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport } = {}) {
+export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
+  app.use(compression());
   if (publicNotesExport) app.use(publicNotesExport.internal);
   app.use("/notepad", proxyBoundary(settings.proxySecret));
   app.use(requestBoundary(settings.origins));
@@ -27,19 +29,32 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
     app.post("/notepad/user/register", (_req, res) =>
       res.status(503).json({ message: "Registration is temporarily unavailable." }));
   }
-  const authLimiter = createAuthLimiter(settings.authLimit);
-  app.post(["/notepad/user/login", "/notepad/user/register"], authLimiter);
-  for (const path of ["/notepad/user/recovery-code", "/notepad/user/password-reset", "/notepad/user/delete-account"]) {
-    app.post(path, createAuthLimiter({ ...settings.authLimit, limit: 8 }));
+  const { limit = 20, windowMs, maxKeys, now } = settings.authLimit ?? {};
+  const addressLimit = (name, count) => createRateLimit({
+    name, windows: [{ limit: count, windowMs }], maxKeys, now, secret: settings.limitSecret,
+    message: "Too many account attempts. Please try again later.",
+  });
+  app.post(["/notepad/user/login", "/notepad/user/register"], addressLimit("sign-in", limit));
+  for (const name of ["recovery-code", "password-reset", "delete-account", "change-password"]) {
+    app.post(`/notepad/user/${name}`, addressLimit(name, 8));
   }
+  const userLimit = (name, windows) => createRateLimit({
+    name, windows, secret: settings.limitSecret, keyOf: (_req, res) => res.locals.jwtData.id.toLowerCase(),
+    message: "Too many requests. Please wait and try again.",
+  });
+  app.locals.accountLimit = userLimit("account", [{ limit: 10, windowMs: 15 * 60 * 1000 }]);
+  app.locals.noteLimits = {
+    read: userLimit("notes-read", [{ limit: 60, windowMs: 60 * 1000 }]),
+    load: userLimit("notes-load", [{ limit: 30, windowMs: 5 * 60 * 1000 }, { limit: 2000, windowMs: 24 * 60 * 60 * 1000 }]),
+    write: userLimit("notes-write", [{ limit: 60, windowMs: 60 * 1000 }]),
+  };
+  app.use(cookieParser(settings.cookieSecret));
+  // AI routes check the session, limits and consent before reading any body.
+  app.use("/notepad/ai", createAiRouter({ ...ai, limitSecret: settings.limitSecret }));
   const noteBody = express.json({ limit: "256kb" });
   app.post("/notepad/notes/newNote", noteBody);
   app.patch("/notepad/notes/updateNote", noteBody);
   app.use(express.json({ limit: "128kb" }));
-  app.use(cookieParser(settings.cookieSecret));
-  if (process.env.NOTES_QA_CLEANUP_ENABLED === "true") {
-    app.use("/notepad/qa-cleanup", createQaCleanupRouter());
-  }
   app.use("/notepad/research", createResearchRouter(settings.production ? liveResearch : (researchFixture ?? liveResearch)));
   app.get("/health", (_req, res) => {
     const ready = mongoose.connection.readyState === 1;

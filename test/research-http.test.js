@@ -1,4 +1,5 @@
 import { UserModel } from "../models/user.js";
+import { RevokedSessionModel } from "../utils/revoked-sessions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
@@ -24,6 +25,7 @@ async function serve(t, fixture, production = false, liveResearch) {
   const cookieSecret = randomBytes(32).toString("hex");
   const proxySecret = randomBytes(32).toString("hex");
   t.mock.method(UserModel, "findById", () => ({ select: () => ({ lean: async () => ({ name: "Fictional" }) }) }));
+  t.mock.method(RevokedSessionModel, "exists", async () => null);
   const previousSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = jwtSecret;
   t.after(() => {
@@ -236,7 +238,7 @@ test("production mode exposes the live pilot only to the approved signed-in owne
   const { options, state } = fixture();
   const request = await serve(t, undefined, true, {
     ...options,
-    liveProvider: { destination: "Cloudflare Workers AI", privacyTerms: "Fictional test only" },
+    liveProvider: { destination: "Fictional live endpoint", privacyTerms: "Fictional test only" },
     adapter: options.fixtureAdapter,
     ownerId: OWNER,
   });
