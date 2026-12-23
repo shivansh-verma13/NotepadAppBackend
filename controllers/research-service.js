@@ -220,14 +220,14 @@ export function createResearchService({
         if (confirmed || performance.now() >= expires) return { status: 'preview-expired' };
         confirmed = true;
 
-        let release;
+        let reservation;
         let result;
         try {
           result = await withinDeadline(timeoutMs, confirmSignal, async answerContext => {
-            // Reservations are synchronous fixture bookkeeping. The outer finally releases
-            // even when a dependency ignores cancellation and never resolves.
-            release = reserve(owner, { requestUnits: 1 });
-            if (typeof release !== 'function') fail('budget-unavailable');
+            // Keep the promise so the outer finally can release a claim that
+            // completes after the deadline, even if a later dependency never resolves.
+            reservation = (async () => reserve(owner, { requestUnits: 1 }))().catch(() => undefined);
+            if (typeof await reservation !== 'function') fail('budget-unavailable');
             const current = await readPreview(answerContext);
             if (performance.now() >= expires) fail('preview-expired');
             if (JSON.stringify(current) !== canonical) fail('source-changed');
@@ -243,7 +243,10 @@ export function createResearchService({
             return { ...result, ...mode };
           });
         } finally {
-          try { if (typeof release === 'function') release(); }
+          try {
+            const release = await reservation;
+            if (typeof release === 'function') await release();
+          }
           catch { result = { status: 'unavailable' }; }
         }
         return result;

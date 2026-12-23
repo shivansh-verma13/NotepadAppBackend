@@ -13,7 +13,10 @@ export const loginValidator = [
   body("password").isString().bail().isLength({ min: 6, max: 72 }).bail()
     .custom(value => Buffer.byteLength(value, "utf8") <= 72),
 ];
+// New passwords are held to a longer minimum. Sign-in keeps accepting older short ones.
+export const NEW_PASSWORD_MIN = 12;
 export const registerValidator = [
   body("name").isString().bail().trim().isLength({ min: 1, max: 100 }),
   ...loginValidator,
+  body("password").isString().bail().isLength({ min: NEW_PASSWORD_MIN }),
 ];

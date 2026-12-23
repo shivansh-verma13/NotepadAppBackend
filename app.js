@@ -1,21 +1,38 @@
 import express from "express";
+import compression from "compression";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import router from "./routes/index.js";
 import { createEmailRecoveryRouter } from "./routes/emailRecoveryRoutes.js";
 import { createResearchRouter } from "./routes/researchRoutes.js";
+import { createAiRouter } from "./routes/aiRoutes.js";
 import mongoose from "mongoose";
 import { requestBoundary, WRITE_HEADER } from "./utils/request-boundary.js";
+import { createRateLimit } from "./utils/rate-limit.js";
 import { createAuthLimiter } from "./utils/auth-limiter.js";
 import { proxyBoundary } from "./utils/proxy-boundary.js";
-import { createQaCleanupRouter } from "./routes/qa-cleanup.js";
+import { createTurnstile } from "./utils/turnstile.js";
+import contactRoutes from "./routes/contactRoutes.js";
+import { createContactAlert } from "./utils/contact-alert.js";
 
-export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport } = {}) {
+export function createApp(settings, { researchFixture, liveResearch, emailRecoveryFixture, publicNotesExport, ai, turnstileFetch, newAccountStore } = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.cookieOptions = settings.cookieOptions;
+  app.locals.maxAccounts = settings.maxAccounts;
+  app.locals.ownerId = settings.ownerId;
+  app.locals.reservedUsernames = settings.reservedUsernames;
+  app.locals.contactAlert = createContactAlert({ settings });
+  app.locals.maxLibraryChars = settings.maxLibraryChars;
+  // Tests choose the place directly; servers take it from NOTES_NEW_ACCOUNT_STORE.
+  app.locals.newAccountStore = newAccountStore ?? settings.newAccountStore;
+  if (settings.turnstileSecret) {
+    app.locals.turnstile = createTurnstile({ secret: settings.turnstileSecret, origins: settings.origins,
+      limitSecret: settings.limitSecret, fetchRequest: turnstileFetch });
+  }
+  app.use(compression());
   // Express forgives a doubled slash when it enters a nested router but not when it matches a
-  // full path, so such an address would reach a route without its limits.
+  // full path, so "/notepad//user/login" would reach the route without its limits.
   app.use((req, res, next) => req.path.includes("//") ? res.status(404).json({ message: "Not found" }) : next());
   if (publicNotesExport) app.use(publicNotesExport.internal);
   app.use("/notepad", proxyBoundary(settings.proxySecret));
@@ -26,23 +43,51 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
     allowedHeaders: ["Content-Type", WRITE_HEADER],
     exposedHeaders: ["Retry-After"],
   }));
+  // A ceiling for one address over every route, kept in memory so it costs no database call.
+  app.use("/notepad", createAuthLimiter({
+    limit: settings.requestsPerMinute ?? 600, windowMs: 60 * 1000, onFull() {},
+    message: "Too many requests. Please wait and try again.",
+  }));
   if (settings.registrationPaused) {
     app.post("/notepad/user/register", (_req, res) =>
       res.status(503).json({ message: "Registration is temporarily unavailable." }));
   }
-  const authLimiter = createAuthLimiter(settings.authLimit);
-  app.post(["/notepad/user/login", "/notepad/user/register"], authLimiter);
-  for (const path of ["/notepad/user/recovery-code", "/notepad/user/password-reset", "/notepad/user/delete-account"]) {
-    app.post(path, createAuthLimiter({ ...settings.authLimit, limit: 8 }));
+  const { limit = 20, windowMs, maxKeys, now } = settings.authLimit ?? {};
+  const addressLimit = (name, count) => createRateLimit({
+    name, windows: [{ limit: count, windowMs }], maxKeys, now, secret: settings.limitSecret,
+    message: "Too many account attempts. Please try again later.",
+  });
+  app.post(["/notepad/user/login", "/notepad/user/register"], addressLimit("sign-in", limit));
+  for (const name of ["recovery-code", "password-reset", "delete-account", "change-password"]) {
+    app.post(`/notepad/user/${name}`, addressLimit(name, 8));
   }
+  const userLimit = (name, windows) => createRateLimit({
+    name, windows, secret: settings.limitSecret, keyOf: (_req, res) => res.locals.jwtData.id.toLowerCase(),
+    message: "Too many requests. Please wait and try again.",
+  });
+  app.locals.signUpLimit = createRateLimit({
+    name: "sign-up", windows: [{ limit: settings.signUpsPerDay, windowMs: 24 * 60 * 60 * 1000 }], maxKeys, now,
+    secret: settings.limitSecret, message: "Too many sign-ups from this network. Please try again tomorrow.",
+  });
+  const dailyLimit = (name, limit, keyOf) => createRateLimit({
+    name, windows: [{ limit, windowMs: 24 * 60 * 60 * 1000 }], maxKeys, now, keyOf, secret: settings.limitSecret,
+    message: "Too many messages today. Please try again tomorrow.",
+  });
+  app.locals.contactLimit = dailyLimit("contact", 5);
+  app.locals.contactDayLimit = dailyLimit("contact-all", 200, () => "all");
+  app.locals.accountLimit = userLimit("account", [{ limit: 10, windowMs: 15 * 60 * 1000 }]);
+  app.locals.noteLimits = {
+    read: userLimit("notes-read", [{ limit: 60, windowMs: 60 * 1000 }]),
+    load: userLimit("notes-load", [{ limit: 30, windowMs: 5 * 60 * 1000 }, { limit: 2000, windowMs: 24 * 60 * 60 * 1000 }]),
+    write: userLimit("notes-write", [{ limit: 60, windowMs: 60 * 1000 }]),
+  };
+  app.use(cookieParser(settings.cookieSecret));
+  // AI routes check the session, limits and consent before reading any body.
+  app.use("/notepad/ai", createAiRouter({ ...ai, limitSecret: settings.limitSecret }));
   const noteBody = express.json({ limit: "256kb" });
   app.post("/notepad/notes/newNote", noteBody);
   app.patch("/notepad/notes/updateNote", noteBody);
   app.use(express.json({ limit: "128kb" }));
-  app.use(cookieParser(settings.cookieSecret));
-  if (process.env.NOTES_QA_CLEANUP_ENABLED === "true") {
-    app.use("/notepad/qa-cleanup", createQaCleanupRouter());
-  }
   app.use("/notepad/research", createResearchRouter(settings.production ? liveResearch : (researchFixture ?? liveResearch)));
   app.get("/health", (_req, res) => {
     const ready = mongoose.connection.readyState === 1;
@@ -57,6 +102,7 @@ export function createApp(settings, { researchFixture, liveResearch, emailRecove
   app.locals.emailRecoveryEnabled = emailRecovery.emailRecoveryEnabled;
   app.use("/notepad/user/email-recovery", emailRecovery);
   if (publicNotesExport) app.use("/notepad/notes-export", publicNotesExport.browser);
+  app.use("/notepad/contact", contactRoutes);
   app.use("/notepad", router);
   app.use((error, _req, res, _next) => {
     const status = error.type === "entity.too.large" ? 413 : error.type === "entity.parse.failed" ? 400 : 500;

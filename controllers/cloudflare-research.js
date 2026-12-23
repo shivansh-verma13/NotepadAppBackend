@@ -1,10 +1,17 @@
 import { UserModel } from "../models/user.js";
+import { readAiConfig } from "../utils/ai-access.js";
+import { createQuota } from "../utils/ai-quota.js";
+import { ProviderRejected } from "./workers-ai.js";
+import { createNoteStore } from "./note-store.js";
 
 const model = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 const maxResponseBytes = 32_000;
+// Worst case for the largest preview and reply with this model.
+const reservedNeurons = 190;
+// Shown in the browser, so it must not name who does the processing.
 const provider = {
-  destination: "Cloudflare Workers AI",
-  privacyTerms: "Cloudflare receives the question and lines shown here to find an answer. Notes sends them only when you press Send to Cloudflare.",
+  destination: "Secure processing",
+  privacyTerms: "The question and lines shown here are sent securely to be processed. Notes sends them only when you press Send.",
 };
 const envelope = {
   type: "object",
@@ -96,7 +103,7 @@ export function extractMatches(raw, { question, excerpts, intent }) {
 
 // Resolve the configured username once, then enforce the immutable signed user ID.
 export async function loadCloudflareResearch(env = process.env, users = UserModel) {
-  if (env.NOTES_AI_ENABLED !== "true") return undefined;
+  if (env.NOTES_AI_ENABLED !== "true" || readAiConfig(env).audience === "off") return undefined;
   if (env.NOTES_AI_OWNER_ID) return createCloudflareResearch(env, { users });
 
   const username = env.NOTES_AI_OWNER_USERNAME?.trim();
@@ -113,6 +120,7 @@ export async function loadCloudflareResearch(env = process.env, users = UserMode
 
 export function createCloudflareResearch(env = process.env, {
   fetchRequest = fetch, now = Date.now, users = UserModel,
+  quota = createQuota({ cap: readAiConfig(env).dailyNeurons, now }),
 } = {}) {
   const ownerId = env.NOTES_AI_OWNER_ID?.toLowerCase();
   const account = env.NOTES_AI_CLOUDFLARE_ACCOUNT_ID;
@@ -120,31 +128,30 @@ export function createCloudflareResearch(env = process.env, {
   if (env.NOTES_AI_ENABLED !== "true" || !/^[a-f0-9]{24}$/.test(ownerId ?? "")
       || !/^[a-f0-9]{32}$/.test(account ?? "") || !token || !/^[\w-]{20,256}$/.test(token)) return undefined;
 
-  let day = -1;
-  let used = 0;
-  let busy = false;
+  // One claim at a time per owner, so the cost of the current call can be held here.
+  let cost = 0;
+  let rejected = false;
   return {
     liveProvider: provider,
     ownerId,
     timeoutMs: 10000,
     async readOwnedNotes(owner) {
-      const user = await users.findById(owner, { "notes._id": 1, "notes.content": 1, "notes.revision": 1 }).lean();
-      return user?.notes ?? [];
+      return await createNoteStore(users).list(owner, { lean: true, fields: { content: 1, revision: 1 } }) ?? [];
     },
-    reserve() {
-      const currentDay = Math.floor(now() / 86_400_000);
-      if (currentDay !== day) {
-        day = currentDay;
-        used = 0;
-      }
-      if (busy || used >= 20) return undefined;
-      busy = true;
-      used++;
-      return () => { busy = false; };
+    // Counts against the same daily allowance as Ask. No count, no call.
+    async reserve() {
+      let claim;
+      try { claim = await quota.reserve(ownerId, "ask", reservedNeurons); }
+      catch { return undefined; }
+      cost = 0;
+      rejected = false;
+      return () => claim.settle(cost, { refund: rejected });
     },
     adapter: {
       supportsSummary: true,
       async answer(payload, { signal }) {
+        // Unknown until the reply reports its token use.
+        cost = null;
         const response = await fetchRequest(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
           method: "POST", redirect: "error", signal,
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -156,8 +163,18 @@ export function createCloudflareResearch(env = process.env, {
             guided_json: envelope, max_tokens: 300, temperature: 0,
           }),
         });
+        if (!response.ok) {
+          await response.body?.cancel();
+          cost = 0;
+          rejected = true;
+          throw new ProviderRejected();
+        }
         const data = await boundedJson(response);
         if (data?.success !== true) throw new Error("Provider unavailable");
+        const usage = data.result?.usage;
+        if (usage?.prompt_tokens > 0 && usage.completion_tokens >= 0) {
+          cost = (usage.prompt_tokens * 31876 + usage.completion_tokens * 50488) / 1_000_000;
+        }
         return extractMatches(data.result?.response, payload);
       },
     },

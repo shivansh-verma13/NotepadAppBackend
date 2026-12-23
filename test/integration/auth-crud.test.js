@@ -1,17 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../../app.js";
 import { readConfig } from "../../utils/config.js";
 import { connectToDatabase, disconnectFromDatabase } from "../../db/connections.js";
 import { UserModel } from "../../models/user.js";
+import { PLACES, notesOf, seedNotes, startDatabase } from "./helpers.js";
 
-test("real local MongoDB: register, cookie auth, owner-scoped CRUD, reconnect, logout and login", { timeout: 180000 }, async t => {
-  const mongo = await MongoMemoryServer.create({ instance: { dbName: "notes_synthetic_integration" } });
-  t.after(() => mongo.stop());
+for (const [where, place] of PLACES) test(`real local MongoDB: register, cookie auth, owner-scoped CRUD, reconnect, logout and login (${where})`, { timeout: 180000 }, async t => {
+  const mongoUri = await startDatabase(t, "notes_synthetic_integration");
   process.env.JWT_SECRET = randomBytes(32).toString("hex");
-  const settings = readConfig({ ...process.env, NODE_ENV: "test", MONGODB_URL: mongo.getUri(), COOKIE_SECRET: randomBytes(32).toString("hex"), FRONTEND_ORIGINS: "http://localhost:3000", COOKIE_SAME_SITE: "lax" });
+  const settings = readConfig({ ...process.env, NODE_ENV: "test", MONGODB_URL: mongoUri, COOKIE_SECRET: randomBytes(32).toString("hex"), FRONTEND_ORIGINS: "http://localhost:3000", COOKIE_SAME_SITE: "lax" });
   await connectToDatabase(settings.mongoUrl);
   t.after(() => disconnectFromDatabase());
   await UserModel.init();
@@ -27,7 +26,7 @@ test("real local MongoDB: register, cookie auth, owner-scoped CRUD, reconnect, l
   const usernameIndex = (await UserModel.collection.indexes()).find(index => index.name === "username_unique");
   assert.equal(usernameIndex.unique, true);
   assert.deepEqual(usernameIndex.key, { username: 1 });
-  const server = createApp(settings).listen(0, "127.0.0.1");
+  const server = createApp(settings, { newAccountStore: place }).listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -115,10 +114,10 @@ test("real local MongoDB: register, cookie auth, owner-scoped CRUD, reconnect, l
   assert.equal((await request(`/notes/deleteNote/${noteID}`, "DELETE", undefined, loginCookie)).status, 404);
   assert.deepEqual((await (await request("/notes/all-notes", "GET", undefined, loginCookie)).json()).userNotes, []);
   // Competing atomic writes must enforce the cap in MongoDB, not just in a mocked query.
-  await UserModel.updateOne({ username: "synthetic-owner" }, { $set: { notes: Array.from({ length: 199 }, () => ({ title: "Synthetic cap fixture", content: "Disposable local test" })) } });
+  await seedNotes(user._id, Array.from({ length: 199 }, () => ({ title: "Synthetic cap fixture", content: "Disposable local test" })), { replace: true });
   const competing = await Promise.all(["A", "B"].map(title => request("/notes/newNote", "POST", { title, content: "Concurrent synthetic note" }, loginCookie)));
   assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);
-  assert.equal((await UserModel.findOne({ username: "synthetic-owner" })).notes.length, 200);
+  assert.equal((await notesOf(user._id)).length, 200);
 
   const deleteBody = { password, confirmDelete: true };
   assert.equal((await request("/user/delete-account", "POST", deleteBody)).status, 401);
@@ -129,9 +128,11 @@ test("real local MongoDB: register, cookie auth, owner-scoped CRUD, reconnect, l
   assert.equal((await request("/user/delete-account", "POST", { password }, loginCookie)).status, 400);
   assert.equal((await request("/user/delete-account", "POST", { ...deleteBody, username: "synthetic-other" }, loginCookie)).status, 400);
   assert.equal((await request("/user/delete-account", "POST", { ...deleteBody, password: "incorrect" }, loginCookie)).status, 403);
-  assert.equal((await UserModel.findOne({ username: "synthetic-owner" })).notes.length, 200);
+  assert.equal((await notesOf(user._id)).length, 200);
   const deleted = await request("/user/delete-account", "POST", deleteBody, loginCookie);
   assert.equal(deleted.status, 204);
+  assert.deepEqual(await notesOf(user._id), []);
+  assert.equal(await UserModel.db.db.collection("notes").countDocuments({ ownerId: user._id }), 0);
   assert.match(deleted.headers.get("set-cookie"), /Expires=Thu, 01 Jan 1970/);
   assert.equal(await UserModel.findOne({ username: "synthetic-owner" }), null);
   assert.equal((await request("/user/auth", "GET", undefined, loginCookie)).status, 401);

@@ -2,20 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { hash } from "bcrypt";
-import { MongoMemoryServer } from "mongodb-memory-server";
 import { createApp } from "../../app.js";
 import { readConfig } from "../../utils/config.js";
 import { UserModel } from "../../models/user.js";
 import { connectToDatabase, disconnectFromDatabase } from "../../db/connections.js";
+import { startDatabase } from "./helpers.js";
 
 test("verified-email lifecycle with captured mail and MongoDB", { timeout: 180000 }, async t => {
-  const db = await MongoMemoryServer.create();
-  t.after(() => db.stop());
+  const dbUri = await startDatabase(t);
   const secret = () => randomBytes(32).toString("hex");
   process.env.JWT_SECRET = secret();
   const origin = "http://localhost:3000";
   const emailOrigin = "https://notes.example.test";
-  const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: db.getUri(), JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
+  const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: dbUri, JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });
   await connectToDatabase(settings.mongoUrl);
   t.after(() => disconnectFromDatabase());
   const sent = [];
@@ -93,10 +92,12 @@ test("verified-email lifecycle with captured mail and MongoDB", { timeout: 18000
   assert.deepEqual(await requestLink({ username, email }), unknownMessage);
   assert.equal((await emailCall("enroll", { email: "other@example.test", password: oldPassword }, cookie)).status, 503);
   assert.equal(sent.length, 3);
+  await UserModel.collection.updateOne({ _id: owner._id }, { $set: { recoveryDigest: "made-up-old-code" } });
   const replies = await Promise.all([1, 2].map(() => emailCall("confirm-reset", { token: reset, newPassword })));
   assert.deepEqual(replies.map(result => result.status).sort(), [200, 400]);
   assert.equal((await emailCall("confirm-reset", { token: reset, newPassword })).status, 400);
   assert.equal((await request("user/auth", undefined, cookie)).status, 401);
   assert.equal((await login(oldPassword)).status, 401);
   assert.equal((await login(newPassword)).status, 200);
+  assert.equal((await UserModel.collection.findOne({ _id: owner._id })).recoveryDigest, undefined);
 });
