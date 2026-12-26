@@ -43,7 +43,7 @@ const userSchema = new mongoose.Schema({
   noteCount: { type: Number },
   noteChars: { type: Number },
   noteWrites: { type: Number },
-  aiConsent: { ask: consentSchema, photo: consentSchema, tidy: consentSchema },
+  aiConsent: { ask: consentSchema, photo: consentSchema, tidy: consentSchema, dictate: consentSchema },
   aiInvited: { type: Boolean },
   // Set only while the person has Margin's voice turned on; see routes/voiceRoutes.js.
   voiceConsent: consentSchema,

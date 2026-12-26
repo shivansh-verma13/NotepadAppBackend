@@ -11,6 +11,9 @@ export const VISION_MODELS = Object.freeze({
   "@cf/google/gemma-4-26b-a4b-it": TEXT_MODELS["@cf/google/gemma-4-26b-a4b-it"],
 });
 export const DEFAULT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+// Speech is priced by the minute of sound, not by tokens.
+export const SPEECH_MODEL = "@cf/openai/whisper-large-v3-turbo";
+export const SPEECH_NEURONS_PER_MINUTE = 46.63;
 
 // The processor refused the request, so it did no work and there is nothing to pay.
 export class ProviderRejected extends Error {
@@ -18,12 +21,17 @@ export class ProviderRejected extends Error {
 }
 
 export function neuronsFor(model, usage) {
+  if (model === SPEECH_MODEL) return usage?.seconds > 0 ? usage.seconds / 60 * SPEECH_NEURONS_PER_MINUTE : null;
   const rate = TEXT_MODELS[model] ?? VISION_MODELS[model];
   if (!rate || !usage) return null;
   return (usage.input * rate.input + usage.output * rate.output) / 1_000_000;
 }
 
-export function buildRequest(model, { system, text, image, maxTokens }) {
+export function buildRequest(model, { system, text, image, audio, maxTokens }) {
+  if (model === SPEECH_MODEL) {
+    // Skipping silence and not building on earlier text both keep it from inventing words.
+    return { audio: audio.toString("base64"), task: "transcribe", vad_filter: true, condition_on_previous_text: false };
+  }
   const content = image
     ? [{ type: "text", text }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${image.toString("base64")}` } }]
     : text;
@@ -38,6 +46,7 @@ export function buildRequest(model, { system, text, image, maxTokens }) {
 export function parseReply(data) {
   if (data?.success !== true) return null;
   const result = data.result;
+  if (typeof result?.text === "string") return { text: result.text, usage: null };
   const reply = result?.choices?.[0]?.message?.content ?? result?.response;
   const text = typeof reply === "string" ? reply : reply && typeof reply === "object" ? JSON.stringify(reply) : "";
   const { prompt_tokens: input, completion_tokens: output } = result?.usage ?? {};
@@ -78,7 +87,8 @@ export function createWorkersAI({ account, token, fetchRequest = fetch }) {
       if (!response.body) throw new Error("Processing unavailable");
       const reply = parseReply(await boundedJson(response));
       if (!reply) throw new Error("Processing unavailable");
-      return reply;
+      // The length of the sound was measured here, so the cost does not depend on the reply.
+      return model === SPEECH_MODEL ? { text: reply.text, usage: { seconds: request.seconds } } : reply;
     },
   };
 }

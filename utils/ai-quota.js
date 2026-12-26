@@ -2,12 +2,13 @@ import { UserModel } from "../models/user.js";
 import { AiFailure, overloaded } from "./ai-failure.js";
 import { ceilings, createStanding, usedUp, whoseLimit } from "./fair-share.js";
 
-export const USER_LIMITS = Object.freeze({ ask: 20, photo: 5, tidy: 10 });
+// Dictate counts pieces of up to 30 seconds, so 20 is about ten minutes of talking.
+export const USER_LIMITS = Object.freeze({ ask: 20, photo: 5, tidy: 10, dictate: 20 });
 // Together these may pass the daily cap, which still holds for everything. Tidy needs the room: one
 // request can take 120, and a smaller pool is gone after a few of them.
-export const POOL_LIMITS = Object.freeze({ ask: 6000, photo: 1500, tidy: 2000 });
+export const POOL_LIMITS = Object.freeze({ ask: 6000, photo: 1500, tidy: 2000, dictate: 2000 });
 // The most one account can take from each pool in a day, whether or not its requests worked.
-export const SHARE_LIMITS = Object.freeze({ ask: 1500, photo: 480, tidy: 600 });
+export const SHARE_LIMITS = Object.freeze({ ask: 1500, photo: 480, tidy: 600, dictate: 480 });
 export const DEFAULT_DAILY_NEURONS = 9000;
 export const MAX_DAILY_NEURONS = 9500;
 // Longer than the slowest Ask: two model calls with a queued search between them.
@@ -79,7 +80,7 @@ export function createQuota({ collection = sharedStore, cap = DEFAULT_DAILY_NEUR
 
   const usage = owner => guarded(async () => {
     const row = await (await connected()).findOne({ _id: userKey(owner, now()) }, { timeoutMS });
-    return { ask: row?.ask ?? 0, photo: row?.photo ?? 0, tidy: row?.tidy ?? 0 };
+    return { ask: row?.ask ?? 0, photo: row?.photo ?? 0, tidy: row?.tidy ?? 0, dictate: row?.dictate ?? 0 };
   });
 
   /** True if there is room once the requests that are running now have reported their real cost. */
