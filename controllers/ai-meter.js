@@ -3,7 +3,7 @@ import { neuronsFor, ProviderRejected } from "./workers-ai.js";
 
 export const CALL_TIMEOUT_MS = 20000;
 // Worst-case neurons claimed before the first call of a request.
-export const RESERVED_NEURONS = Object.freeze({ ask: 70, photo: 80, tidy: 120 });
+export const RESERVED_NEURONS = Object.freeze({ ask: 70, photo: 80, tidy: 120, dictate: 24 });
 
 /** One request's model calls: claim before the first, correct the cost afterwards. */
 export function createMeter({ adapter, quota, owner, feature, timeoutMs = CALL_TIMEOUT_MS }) {

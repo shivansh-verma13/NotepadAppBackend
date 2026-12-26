@@ -11,6 +11,8 @@ import { createMeter } from "../controllers/ai-meter.js";
 import { askNotes } from "../controllers/ask-service.js";
 import { tidyText } from "../controllers/tidy-service.js";
 import { isJpeg, MAX_PHOTO_BYTES, readPhoto } from "../controllers/photo-service.js";
+import { MAX_AUDIO_BYTES, transcribe, wavSeconds } from "../controllers/dictation-service.js";
+import { SPEECH_MODEL } from "../controllers/workers-ai.js";
 import { createNoteStore } from "../controllers/note-store.js";
 import { createWorkQueue, QueueBusy } from "../utils/work-queue.js";
 
@@ -19,14 +21,17 @@ const onlyKeys = (value, keys) => value !== null && typeof value === "object" &&
 const text = (value, max) => typeof value === "string" && value.trim().length > 0 && value.length <= max;
 
 const NOTE_READ_MS = 10000;
+// Recordings being received or written out at once. This server has little memory to spare.
+const MAX_UPLOADS = 3;
 
 export function createAiRouter({ config = { enabled: false, audience: "off" }, adapter, quota, limitSecret, ownerId,
-  rateLimit = 6, timeoutMs, log = entry => console.info(JSON.stringify(entry)) } = {}) {
+  rateLimit = 6, dictateRateLimit = 12, timeoutMs, log = entry => console.info(JSON.stringify(entry)) } = {}) {
   quota ??= createQuota({ cap: config.dailyNeurons, standing: createStanding({ config, ownerId }) });
   // Searching a full library takes this host several seconds and tens of megabytes: one at a time.
   // Most take a moment, and one that waits holds no notes, so the line is long but the wait is short.
   const searches = createWorkQueue({ active: 1, waiting: 40, maxWaitMs: 20000 });
   const asking = new Set();
+  const uploading = new Set();
   const router = express.Router();
   const json = limit => express.json({ limit });
 
@@ -53,7 +58,7 @@ export function createAiRouter({ config = { enabled: false, audience: "off" }, a
     keyOf: (_req, res) => res.locals.jwtData.id.toLowerCase(),
     message: "Too many requests. Please wait and try again.", code: "too-many",
   });
-  const gate = feature => [perMinute, allowAI(feature, { config, adapter, quota })];
+  const gate = (feature, limit = perMinute) => [limit, allowAI(feature, { config, adapter, quota })];
 
   async function settings(res) {
     const { id } = res.locals.jwtData;
@@ -147,6 +152,34 @@ export function createAiRouter({ config = { enabled: false, audience: "off" }, a
     run("photo", async (req, meter) => {
       if (!isJpeg(req.body)) throw new AiFailure("wrong-type");
       return readPhoto({ image: req.body, meter, model: config.visionModel });
+    }));
+
+  // A spoken note arrives in pieces, one after another, so it has a limit of its own.
+  const piecesPerMinute = createRateLimit({
+    name: "ai-dictate", windows: [{ limit: dictateRateLimit, windowMs: 60 * 1000 }], secret: limitSecret,
+    keyOf: (_req, res) => res.locals.jwtData.id.toLowerCase(),
+    message: "Too many requests. Please wait and try again.", code: "too-many",
+  });
+  const wrongSound = () => new AiFailure("wrong-type", { message: "Send a WAV recording." });
+  const wavOnly = (req, _res, next) => next(req.is("audio/wav") ? undefined : wrongSound());
+  // Claimed before the body is read: one recording per person, and a few for this server.
+  const takeUpload = (_req, res, next) => {
+    // Nobody is waiting, and a closed reply would never give the place back.
+    if (res.destroyed) return undefined;
+    const owner = res.locals.jwtData.id.toLowerCase();
+    if (uploading.has(owner)) return next(new AiFailure("busy", { resetsAt: new Date(Date.now() + RETRY_MS).toISOString() }));
+    if (uploading.size >= MAX_UPLOADS) return next(overloaded());
+    uploading.add(owner);
+    res.once("close", () => uploading.delete(owner));
+    return next();
+  };
+  router.post("/dictate", ...gate("dictate", piecesPerMinute), wavOnly, takeUpload,
+    express.raw({ type: "audio/wav", limit: MAX_AUDIO_BYTES, inflate: false }),
+    run("dictate", async (req, meter, _owner, usedBefore) => {
+      const seconds = wavSeconds(req.body);
+      if (seconds === null) throw wrongSound();
+      const result = await transcribe({ audio: req.body, seconds, meter, model: SPEECH_MODEL });
+      return { ...result, used: meter.claim?.used ?? usedBefore, limit: USER_LIMITS.dictate };
     }));
 
   router.use((error, _req, res, _next) => {

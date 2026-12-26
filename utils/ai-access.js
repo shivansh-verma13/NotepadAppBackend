@@ -4,9 +4,9 @@ import { DEFAULT_DAILY_NEURONS, MAX_DAILY_NEURONS, USER_LIMITS } from "./ai-quot
 import { usedUp } from "./fair-share.js";
 import { DEFAULT_MODEL, TEXT_MODELS, VISION_MODELS } from "../controllers/workers-ai.js";
 
-export const FEATURES = Object.freeze(["ask", "photo", "tidy"]);
+export const FEATURES = Object.freeze(["ask", "photo", "tidy", "dictate"]);
 // Raise a version when what is sent changes; everyone is then asked again.
-export const CONSENT_VERSIONS = Object.freeze({ ask: 1, photo: 1, tidy: 1 });
+export const CONSENT_VERSIONS = Object.freeze({ ask: 1, photo: 1, tidy: 1, dictate: 1 });
 const audiences = ["off", "owner", "invited", "all"];
 
 export function readAiConfig(env = process.env) {
