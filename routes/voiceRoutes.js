@@ -1,18 +1,20 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import express from "express";
 import { UserModel } from "../models/user.js";
-import { createVoiceService } from "../controllers/voice-service.js";
+import { createVoiceService, SPEAK_URL } from "../controllers/voice-service.js";
 import { consented, inAudience, switchedOn } from "../utils/ai-access.js";
 import { AiFailure, sendFailure } from "../utils/ai-failure.js";
 import { createStanding } from "../utils/fair-share.js";
 import { createRateLimit } from "../utils/rate-limit.js";
 import { verifySession } from "../utils/token-manager.js";
 import { createVoiceQuota, DEFAULT_MONTHLY_CHARS, DEFAULT_USER_DAILY_CHARS } from "../utils/voice-quota.js";
-import { answerSpeech, MAX_SPEECH_CHARS } from "../utils/voice-script.js";
+import { answerSpeech, MAX_SPEECH_CHARS, PHRASES } from "../utils/voice-script.js";
 import { createTickets } from "../utils/voice-ticket.js";
 
 // Raise when what is sent changes; everyone is then asked again.
 export const VOICE_CONSENT_VERSION = 1;
+// Changes with the voice or the fixed lines, so browsers know when the ones they kept are old.
+export const PHRASES_VERSION = createHash("sha256").update(JSON.stringify([SPEAK_URL, PHRASES])).digest("hex").slice(0, 16);
 
 /** No key, or a limit that cannot be read, means there is no voice. */
 export function readVoiceConfig(env = process.env) {
@@ -68,7 +70,7 @@ export function createVoiceRouter({ voice, ai = {}, limitSecret, ownerId, rateLi
     res.once("finish", () => {
       if (req.method !== "POST" || !req.route) return;
       log({
-        route: "ai/voice/speak", status: res.statusCode, ms: Date.now() - started,
+        route: "ai/voice/speak", status: res.statusCode, ms: Date.now() - started, firstMs: res.locals.firstSoundAt - started || undefined,
         user: createHmac("sha256", limitSecret).update(res.locals.jwtData.id).digest("hex").slice(0, 12),
       });
     });
@@ -80,7 +82,8 @@ export function createVoiceRouter({ voice, ai = {}, limitSecret, ownerId, rateLi
   async function settings(res) {
     const { id } = res.locals.jwtData;
     const user = service ? await readVoiceUser(id) : null;
-    return res.json({ available: offered(id, user), on: voiceOn(user), version: VOICE_CONSENT_VERSION });
+    return res.json({ available: offered(id, user), on: voiceOn(user), version: VOICE_CONSENT_VERSION,
+      phrases: service ? PHRASES_VERSION : undefined });
   }
 
   router.get("/", (_req, res, next) => settings(res).catch(next));
@@ -129,16 +132,30 @@ export function createVoiceRouter({ voice, ai = {}, limitSecret, ownerId, rateLi
     try {
       const owner = res.locals.jwtData.id.toLowerCase();
       const { phrase, text, ticket } = req.body ?? {};
-      let audio;
+      let sound;
       if (onlyKeys(req.body, ["phrase"]) && typeof phrase === "string") {
-        audio = await service.phrase(phrase);
+        sound = await service.phrase(phrase);
       } else {
         if (!onlyKeys(req.body, ["text", "ticket"]) || typeof text !== "string" || !text
             || text.length > MAX_SPEECH_CHARS || !tickets.valid(owner, text, ticket)) throw new AiFailure("invalid-input");
-        audio = await service.words(owner, text);
+        // Nobody is left to hear it once the connection closes. The charge stays.
+        const gone = new AbortController();
+        res.once("close", () => gone.abort());
+        sound = await service.words(owner, text, gone.signal);
       }
-      return res.type("audio/mpeg").send(audio);
-    } catch (error) { return next(error); }
+      res.locals.firstSoundAt = Date.now();
+      res.type("audio/mpeg");
+      // Sent on as it arrives. What waits for a slow reader is at most one clip, which has a size limit.
+      for await (const chunk of sound) {
+        if (res.destroyed) return undefined;
+        res.write(chunk);
+      }
+      return res.end();
+    } catch (error) {
+      // Too late for a refusal: a cut connection tells the browser that the sound is not complete.
+      if (res.headersSent) return res.destroy();
+      return next(error);
+    }
   });
 
   router.use((error, _req, res, _next) => {
