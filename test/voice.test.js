@@ -2,12 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createVoiceService, SPEAK_URL, TIMEOUT_MS } from "../controllers/voice-service.js";
 import { readVoiceConfig, voiceTickets } from "../routes/voiceRoutes.js";
+import { createPhraseStore, KEEP_MS } from "../utils/voice-phrases.js";
 import { createVoiceQuota } from "../utils/voice-quota.js";
 import { answerSpeech, MAX_SPEECH_CHARS, PHRASES, SPEECH_PART_CHARS } from "../utils/voice-script.js";
 import { createTickets, TICKET_MS } from "../utils/voice-ticket.js";
 
 const owner = "a".repeat(24);
 const audio = (body = "mp3-bytes") => new Response(body, { headers: { "Content-Type": "audio/mpeg" } });
+const heard = async sound => {
+  const chunks = [];
+  for await (const chunk of sound) chunks.push(chunk);
+  return Buffer.concat(chunks).toString();
+};
+const tick = () => new Promise(resolve => setImmediate(resolve));
+/** A provider reply whose sound arrives when the test says so. */
+function slowReply() {
+  let controller;
+  const body = new ReadableStream({ start(value) { controller = value; } });
+  const encoder = new TextEncoder();
+  return { response: new Response(body, { headers: { "Content-Type": "audio/mpeg" } }),
+    send: text => controller.enqueue(encoder.encode(text)), end: () => controller.close(), fail: () => controller.error(new Error("reset")) };
+}
 const freeQuota = () => {
   const counted = [];
   return { counted, reserve: async (who, chars) => {
@@ -89,7 +104,7 @@ test("every request is opted out, keeps the key in its header, and a fixed line 
   await service.phrase("lead-1");
   await service.words(owner, "Rent is due on the 5th.");
   assert.equal(requests.length, 2);
-  assert.equal(both[0].toString(), "mp3-bytes");
+  assert.deepEqual([await heard(both[0]), await heard(both[1])], ["mp3-bytes", "mp3-bytes"]);
   for (const { url, headers, redirect } of requests) {
     assert.equal(url, SPEAK_URL);
     assert.match(url, /\/v2\/speak\?model=flux-colin-en&.*mip_opt_out=true/);
@@ -134,11 +149,80 @@ test("only a few requests run at once, for one person and for everyone", async (
   await assert.rejects(service.words("three", "Hello."), { status: "busy" });
   await new Promise(resolve => setImmediate(resolve));
   waiting.splice(0).forEach(resolve => resolve(audio()));
-  await Promise.all(running);
+  await Promise.all((await Promise.all(running)).map(heard));
+  await tick();
   const after = service.words("one", "Hello.");
   await new Promise(resolve => setImmediate(resolve));
   waiting[0](audio());
   await after;
+});
+
+test("sound is passed on as it arrives, and its place is given back once it has all come or nobody listens", async () => {
+  const replies = [slowReply(), slowReply(), slowReply()];
+  const signals = [];
+  const service = createVoiceService({ apiKey: "k", quota: freeQuota(), fetchRequest: async (_url, { signal }) => {
+    signals.push(signal);
+    return replies[signals.length - 1].response;
+  } });
+  const gone = new AbortController();
+  const starting = service.words(owner, "One.", gone.signal);
+  await tick();
+  replies[0].send("first ");
+  const sound = await starting;
+  const reader = sound[Symbol.asyncIterator]();
+  assert.equal(Buffer.from((await reader.next()).value).toString(), "first ");
+  gone.abort();
+  assert.equal(signals[0].aborted, true);
+
+  // Cut off half way: the listener is told, so it is never taken for the whole.
+  const cut = service.words(owner, "Two.");
+  await tick();
+  replies[1].send("half");
+  const half = await cut;
+  replies[1].fail();
+  await assert.rejects(heard(half), { status: "unavailable" });
+
+  // Still arriving, but its place is held only until it has all come, not until it is read.
+  const last = service.words(owner, "Three.");
+  await tick();
+  replies[2].send("all");
+  replies[2].end();
+  assert.equal(await (await last).finished, true);
+  assert.equal(await heard(await last), "all");
+});
+
+test("a fixed line is kept for the next server start, but never half of one", async () => {
+  const rows = new Map();
+  let time = 1_800_000_000_000;
+  const collection = () => ({
+    findOne: async ({ _id }) => rows.get(_id) ?? null,
+    updateOne: async ({ _id }, { $set }) => { rows.set(_id, { audio: { buffer: $set.audio }, at: $set.at }); },
+  });
+  const phrases = createPhraseStore({ collection, now: () => time });
+  const quota = freeQuota();
+  const start = fetchRequest => createVoiceService({ apiKey: "k", quota, phrases, fetchRequest });
+
+  const broken = slowReply();
+  const first = start(async () => broken.response);
+  const line = first.phrase("lead-1");
+  await tick();
+  broken.send("half");
+  await line;
+  broken.fail();
+  await assert.rejects(heard(await line));
+  assert.equal(rows.size, 0);
+
+  const again = await start(async () => audio()).phrase("lead-1");
+  assert.equal(await again.finished, true);
+  await tick();
+  assert.equal(rows.size, 1);
+  const charged = quota.counted.length;
+  const restarted = start(async () => { throw new Error("must not be asked"); });
+  assert.equal(await heard(await restarted.phrase("lead-1")), "mp3-bytes");
+  assert.equal(quota.counted.length, charged);
+
+  time += KEEP_MS;
+  assert.equal(await heard(await start(async () => audio("new")).phrase("lead-1")), "new");
 });
 
 test("nothing is spoken when the database cannot count it", async () => {

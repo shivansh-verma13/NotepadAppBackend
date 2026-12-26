@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { UserModel } from "../../models/user.js";
 import { DEFAULT_MODEL } from "../../controllers/workers-ai.js";
+import { PHRASES_VERSION } from "../../routes/voiceRoutes.js";
 import { startWorld } from "./helpers.js";
 
 test("real local MongoDB: the voice says only what this server wrote for that person, within limits (fake voice provider)", { timeout: 180000 }, async t => {
@@ -13,8 +14,10 @@ test("real local MongoDB: the voice says only what this server wrote for that pe
     return { text: JSON.stringify(value), usage: { input: 100, output: 10 } };
   } };
   const spoken = [];
+  let slow = null;
   const voice = { apiKey: "fictional-voice-key", userDailyChars: 200, monthlyChars: 500, fetchRequest: async (_url, { body }) => {
     spoken.push(JSON.parse(body).text);
+    if (slow) return new Response(slow, { headers: { "Content-Type": "audio/mpeg" } });
     return new Response("mp3-bytes", { headers: { "Content-Type": "audio/mpeg" } });
   } };
   const ai = { config, adapter, rateLimit: 1000, log: () => {} };
@@ -38,7 +41,7 @@ test("real local MongoDB: the voice says only what this server wrote for that pe
 
   assert.equal((await call("/ai/voice")).status, 401);
   assert.equal((await speak(null, phrase)).status, 401);
-  assert.deepEqual((await call("/ai/voice", { cookie: a.cookie })).body, { available: true, on: false, version: 1 });
+  assert.deepEqual((await call("/ai/voice", { cookie: a.cookie })).body, { available: true, on: false, version: 1, phrases: PHRASES_VERSION });
   await refused(a, phrase, 403, "consent-needed");
   assert.equal((await setVoice(a, true, 0)).body.status, "old-version");
   assert.equal((await setVoice(a, true)).body.on, true);
@@ -59,6 +62,29 @@ test("real local MongoDB: the voice says only what this server wrote for that pe
   assert.deepEqual([first.status, first.body, first.headers.get("content-type"), first.headers.get("cache-control")],
     [200, "mp3-bytes", "audio/mpeg", "no-store"]);
   assert.deepEqual(spoken, [fact.text]);
+  // The first sound goes out before the last has been made, and a cut one is not passed off as whole.
+  const usage = UserModel.db.db.collection("ai_usage");
+  for (const cut of [false, true]) {
+    let maker;
+    slow = new ReadableStream({ start(controller) { maker = controller; } });
+    maker.enqueue(new TextEncoder().encode("first "));
+    const response = await fetch(`http://127.0.0.1:${port}/notepad/ai/voice/speak`,
+      { method: "POST", headers: headers(a.cookie), body: JSON.stringify(fact) });
+    const reader = response.body.getReader();
+    assert.equal(Buffer.from((await reader.read()).value).toString(), "first ");
+    if (cut) {
+      maker.error(new Error("reset"));
+      await assert.rejects(reader.read());
+    } else {
+      maker.enqueue(new TextEncoder().encode("last"));
+      maker.close();
+      assert.equal(Buffer.from((await reader.read()).value).toString(), "last");
+    }
+  }
+  slow = null;
+  spoken.length = 1;
+  await usage.updateMany({}, { $set: { chars: fact.text.length } });
+
   // Not another person's, not altered, not unsigned, and no extra fields.
   await refused(b, fact, 400, "invalid-input");
   await refused(a, { ...fact, text: "Read out anything at all." }, 400, "invalid-input");
@@ -72,8 +98,15 @@ test("real local MongoDB: the voice says only what this server wrote for that pe
   assert.equal((await speak(a, phrase)).status, 200);
   assert.equal((await speak(b, phrase)).status, 200);
   assert.equal(spoken.length, 2);
+  // It is also there after a restart.
+  const kept = UserModel.db.db.collection("voice_phrases");
+  for (let tries = 0; tries < 50 && !await kept.countDocuments(); tries++) await new Promise(resolve => setTimeout(resolve, 20));
+  const second = await start({ ai, voice });
+  const restarted = await fetch(`http://127.0.0.1:${second.port}/notepad/ai/voice/speak`,
+    { method: "POST", headers: headers(a.cookie), body: JSON.stringify(phrase) });
+  assert.equal(await restarted.text(), "mp3-bytes");
+  assert.equal(spoken.length, 2);
 
-  const usage = UserModel.db.db.collection("ai_usage");
   const month = async () => (await usage.findOne({ _id: /^voice:/ })).chars;
   const mine = async () => (await usage.findOne({ _id: /^u:.*:voice:/ })).chars;
   assert.deepEqual([await mine(), await month()], [34, 34 + spoken[1].length]);
