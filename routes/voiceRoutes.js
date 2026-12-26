@@ -50,7 +50,7 @@ async function readVoiceUser(id) {
 
 const voiceOn = user => user?.voiceConsent?.version === VOICE_CONSENT_VERSION;
 
-export function createVoiceRouter({ voice, ai = {}, limitSecret, ownerId, rateLimit = 40 }) {
+export function createVoiceRouter({ voice, ai = {}, limitSecret, ownerId, rateLimit = 60 }) {
   const { config = { enabled: false, audience: "off" }, adapter, log = entry => console.info(JSON.stringify(entry)) } = ai;
   const service = voice.apiKey ? createVoiceService({ ...voice, quota: createVoiceQuota({ ...voice, standing: createStanding({ config, ownerId }) }) }) : null;
   const tickets = createTickets(limitSecret);
