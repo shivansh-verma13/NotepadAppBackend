@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createVoiceService, SPEAK_URL } from "../controllers/voice-service.js";
+import { createVoiceService, SPEAK_URL, TIMEOUT_MS } from "../controllers/voice-service.js";
 import { readVoiceConfig, voiceTickets } from "../routes/voiceRoutes.js";
 import { createVoiceQuota } from "../utils/voice-quota.js";
-import { answerSpeech, MAX_SPEECH_CHARS, PHRASES } from "../utils/voice-script.js";
+import { answerSpeech, MAX_SPEECH_CHARS, PHRASES, SPEECH_PART_CHARS } from "../utils/voice-script.js";
 import { createTickets, TICKET_MS } from "../utils/voice-ticket.js";
 
 const owner = "a".repeat(24);
@@ -49,6 +49,33 @@ test("facts are spoken without fillers or control marks, then where they came fr
   assert.equal(spoken.at(-1), "Yeah, that's from your note, Flat visit.");
   assert.equal(answerSpeech({ sentences: [], sources: [{ title: "A" }, { title: "B" }] }).at(-1), "Yeah, that's from your notes, A, and B.");
   assert.equal(answerSpeech({ sentences: [], sources: [{ title: "A" }, { title: "B" }, { title: "C" }] }).at(-1), "Yeah, that's from 3 of your notes.");
+});
+
+const spoken = text => answerSpeech({ sentences: [{ text }], sources: [] });
+
+test("long answers are spoken in short parts that end at a sentence or clause and lose no words", () => {
+  const text = "You wrote that the landlord will return the deposit after the inspection, which is planned for the end of the lease. "
+    + "The keys go back to the office; the meter reading is noted on the same visit by the caretaker before anyone leaves the building.";
+  const parts = spoken(text);
+  assert.ok(parts.length > 2 && parts.every(part => part.length <= SPEECH_PART_CHARS), parts.join(" | "));
+  assert.equal(parts.join(" "), text);
+  assert.ok(parts.slice(0, -1).some(part => /[,;.]$/.test(part)));
+  assert.ok(TIMEOUT_MS >= 20000);
+  const long = answerSpeech({ sentences: [], sources: [{ title: "quarterly budget review ".repeat(3) }, { title: "annual travel plan ".repeat(4) }] });
+  assert.ok(long.length > 1 && long.every(part => part.length <= SPEECH_PART_CHARS));
+});
+
+test("a part never ends inside a date, time, amount, number or filler", () => {
+  const protectedText = ["12 December 2026", "December 12, 2026", "Monday, 12 May", "10:30 a.m.", "Rs. 5,000", "₹ 2 lakh",
+    "98765 43210", "5 to 7 days", "3rd of June", "Yeah, um, that"];
+  // Slide each one across the part limit, so every place inside it is tried.
+  for (const keep of protectedText) {
+    for (let before = 70; before <= 105; before++) {
+      const text = "a ".repeat(before).slice(0, before).trim() + " " + keep + " and then some more words follow here to make it long enough.";
+      const parts = spoken(text);
+      assert.ok(parts.some(part => part.includes(keep)), `${keep} at ${before}: ${parts.join(" | ")}`);
+    }
+  }
 });
 
 test("every request is opted out, keeps the key in its header, and a fixed line is made once", async () => {

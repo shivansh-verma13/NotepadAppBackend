@@ -4,7 +4,8 @@ import { PHRASES } from "../utils/voice-script.js";
 // Every request opts out of the provider's model improvement programme.
 export const SPEAK_URL = "https://api.deepgram.com/v2/speak?model=flux-colin-en&encoding=mp3&mip_opt_out=true";
 export const MAX_AUDIO_BYTES = 1024 * 1024;
-const TIMEOUT_MS = 8000;
+// A sentence takes about as long to make as to play, and more when the provider is busy.
+export const TIMEOUT_MS = 20000;
 const MAX_AT_ONCE = 6;
 const MAX_PER_PERSON = 3;
 
