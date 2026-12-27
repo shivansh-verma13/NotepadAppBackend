@@ -15,9 +15,7 @@ export const MAX_SPEECH_CHARS = 600;
 // Speech takes about as long to make as to play, so each part is kept short.
 export const SPEECH_PART_CHARS = 100;
 const MIN_PART_CHARS = 30;
-const MAX_TITLE_CHARS = 80;
 const MAX_PARTS = 24;
-const CLOSERS = ["Yeah, that's from your note", "Yeah... so that's from your note", "Yeah, um, that's from your note"];
 
 // Braces and backslashes are the voice service's own control marks, so note text never carries them.
 const clean = text => String(text).replace(/https?:\/\/\S+/g, "a link").replace(/[{}\\]/g, " ")
@@ -80,17 +78,16 @@ function pieces(text) {
   return parts;
 }
 
-function closer(sources, variant) {
-  const titles = [...new Set(sources.map(source => clean(source.title ?? "").slice(0, MAX_TITLE_CHARS).trim()).filter(Boolean))];
-  if (!titles.length) return "";
-  if (titles.length > 2) return `Yeah, that's from ${titles.length} of your notes.`;
-  if (titles.length === 2) return ended(`Yeah, that's from your notes, ${titles[0]}, and ${titles[1]}`);
-  return ended(`${CLOSERS[variant % CLOSERS.length]}, ${titles[0]}`);
+// A voice answer states the fact; it does not say which note or line it came from.
+const ATTRIBUTION = /^(?:i found (?:it|this|that) in your notes?[^.:]*[.:]|you (?:wrote|noted|said|mentioned)(?: down)?(?:,? that\b|:)|(?:your|the) notes? (?:says?|mentions?|shows?)\b(?!\s+no(?:thing)?\b)(?: that\b|:)?|according to (?:your|the) notes?[^,:]{0,80}[,:]|(?:in|from) your notes?[^,:]{0,80}[,:])\s*/i;
+export function unattributed(text) {
+  let rest = text;
+  while (ATTRIBUTION.test(rest) && rest.replace(ATTRIBUTION, "")) rest = rest.replace(ATTRIBUTION, "");
+  return rest === text ? text : rest[0].toUpperCase() + rest.slice(1);
 }
 
-/** The words to be spoken for an answered question: its sentences as checked, then where they came from. */
-export function answerSpeech({ sentences, sources }, variant = 0) {
-  const facts = sentences.map(sentence => clean(sentence.text)).filter(Boolean).flatMap(text => pieces(ended(text))).slice(0, MAX_PARTS);
-  const end = closer(sources, variant);
-  return [...facts, ...pieces(end)];
+/** The words to be spoken for an answered question: its sentences as checked, and nothing about where they came from. */
+export function answerSpeech({ sentences }) {
+  return sentences.map(sentence => unattributed(clean(sentence.text))).filter(Boolean)
+    .flatMap(text => pieces(ended(text))).slice(0, MAX_PARTS);
 }

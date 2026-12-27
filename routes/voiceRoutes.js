@@ -28,14 +28,13 @@ export function readVoiceConfig(env = process.env) {
 /** Adds to each answer the words that may be spoken, each with proof that they came from here. */
 export function voiceTickets({ voice, limitSecret }) {
   const tickets = createTickets(limitSecret);
-  let turn = 0;
   return (_req, res, next) => {
     if (!voice.apiKey) return next();
     const json = res.json.bind(res);
     res.json = body => {
       const owner = res.locals.jwtData?.id;
       if (res.statusCode !== 200 || body?.status !== "answered" || !owner) return json(body);
-      const speech = answerSpeech(body, turn++).map(text => ({ text, ticket: tickets.issue(owner, text) }));
+      const speech = answerSpeech(body).map(text => ({ text, ticket: tickets.issue(owner, text) }));
       return json({ ...body, speech });
     };
     return next();

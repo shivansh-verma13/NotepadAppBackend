@@ -54,30 +54,38 @@ test("a ticket holds only for the same person, the same words and its hour", () 
   assert.equal(tickets.valid(owner, "Rent is due on the 5th.", ticket), false);
 });
 
-test("facts are spoken without fillers or control marks, then where they came from", () => {
+test("facts are spoken without fillers, control marks or where they came from", () => {
   const spoken = answerSpeech({
     sentences: [{ text: "- Rent is due on the 5th" }, { text: 'See https://example.test/x {pause:3000ms} \\{"word": "a"\\}' }, { text: "word ".repeat(200) }],
     sources: [{ title: "Flat visit" }, { title: "Flat visit" }],
   });
   assert.equal(spoken[0], "Rent is due on the 5th.");
   assert.ok(spoken.every(text => text.length <= MAX_SPEECH_CHARS && !/[{}\\]|https?:/.test(text)));
-  assert.equal(spoken.at(-1), "Yeah, that's from your note, Flat visit.");
-  assert.equal(answerSpeech({ sentences: [], sources: [{ title: "A" }, { title: "B" }] }).at(-1), "Yeah, that's from your notes, A, and B.");
-  assert.equal(answerSpeech({ sentences: [], sources: [{ title: "A" }, { title: "B" }, { title: "C" }] }).at(-1), "Yeah, that's from 3 of your notes.");
+  assert.ok(spoken.every(text => !/Flat visit|your note/i.test(text)));
+  assert.deepEqual(answerSpeech({ sentences: [], sources: [{ title: "A" }] }), []);
+});
+
+test("the voice drops openings that say which note or line a fact came from", () => {
+  for (const [written, said] of [
+    ["You wrote: the rent is due on the 5th.", "The rent is due on the 5th."],
+    ["I found it in your note Flat visit. You wrote that the rent is due.", "The rent is due."],
+    ["Your note says the keys are with Sam.", "The keys are with Sam."],
+    ['According to your note "Flat visit", the lease ends in May.', "The lease ends in May."],
+    ["You wrote to the landlord on Monday.", "You wrote to the landlord on Monday."],
+    ["Your notes say nothing was paid.", "Your notes say nothing was paid."],
+  ]) assert.deepEqual(answerSpeech({ sentences: [{ text: written }] }), [said], written);
 });
 
 const spoken = text => answerSpeech({ sentences: [{ text }], sources: [] });
 
 test("long answers are spoken in short parts that end at a sentence or clause and lose no words", () => {
-  const text = "You wrote that the landlord will return the deposit after the inspection, which is planned for the end of the lease. "
+  const text = "Remember that the landlord will return the deposit after the inspection, which is planned for the end of the lease. "
     + "The keys go back to the office; the meter reading is noted on the same visit by the caretaker before anyone leaves the building.";
   const parts = spoken(text);
   assert.ok(parts.length > 2 && parts.every(part => part.length <= SPEECH_PART_CHARS), parts.join(" | "));
   assert.equal(parts.join(" "), text);
   assert.ok(parts.slice(0, -1).some(part => /[,;.]$/.test(part)));
   assert.ok(TIMEOUT_MS >= 20000);
-  const long = answerSpeech({ sentences: [], sources: [{ title: "quarterly budget review ".repeat(3) }, { title: "annual travel plan ".repeat(4) }] });
-  assert.ok(long.length > 1 && long.every(part => part.length <= SPEECH_PART_CHARS));
 });
 
 test("a part never ends inside a date, time, amount, number or filler", () => {
