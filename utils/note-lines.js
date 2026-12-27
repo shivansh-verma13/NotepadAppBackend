@@ -11,7 +11,8 @@ function trimmed(content, start, end) {
 function cut(content, start, end) {
   const parts = [];
   while (end - start > MAX_LINE) {
-    let at = content.lastIndexOf(" ", start + MAX_LINE);
+    // Looking back over the whole content would take seconds for a note without a single space.
+    let at = start + content.slice(start, start + MAX_LINE + 1).lastIndexOf(" ");
     if (at <= start) {
       at = start + MAX_LINE;
       const code = content.charCodeAt(at - 1);
