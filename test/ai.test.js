@@ -119,3 +119,20 @@ test("photo replies turn unsure marks into positions", async () => {
   assert.deepEqual(await read({ readable: true, text: "  " }), { status: "unreadable" });
   await assert.rejects(read({ words: "x" }), { status: "unusable" });
 });
+
+test("a spent daily allowance is told apart from a busy moment, and names no processor", async () => {
+  const ask = async (body, status = 429) => {
+    const adapter = createWorkersAI({ account: "a", token: "b", fetchRequest: async () => new Response(body, { status }) });
+    const meter = createMeter({ adapter, owner: "o", feature: "ask", quota: { reserve: async () => ({ settle: async () => {} }) } });
+    return meter.call({ model: DEFAULT_MODEL, system: "s", text: "t", maxTokens: 1 }).then(() => null, error => error);
+  };
+  const error = code => JSON.stringify({ success: false, errors: [{ code, message: "private detail" }] });
+  for (const code of [3036, 4006]) {
+    const spent = await ask(error(code));
+    assert.deepEqual([spent.status, spent.code, spent.extra.scope], ["used-up", 429, "everyone"]);
+    assert.ok(Date.parse(spent.extra.resetsAt) > Date.now() && spent.extra.resetsAt.endsWith("T00:00:00.000Z"));
+    assert.ok(!JSON.stringify([spent.text, spent.extra]).includes("private"));
+  }
+  for (const other of [error(3040), "not json", "x".repeat(70_000), ""]) assert.equal((await ask(other)).status, "unusable");
+  assert.equal((await ask(error(3036), 500)).status, "unusable");
+});

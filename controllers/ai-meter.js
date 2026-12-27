@@ -1,4 +1,5 @@
 import { AiFailure } from "../utils/ai-failure.js";
+import { usedUp } from "../utils/fair-share.js";
 import { neuronsFor, ProviderRejected } from "./workers-ai.js";
 
 export const CALL_TIMEOUT_MS = 20000;
@@ -38,6 +39,8 @@ export function createMeter({ adapter, quota, owner, feature, timeoutMs = CALL_T
         // A refusal costs nothing. Anything else may have done the work, so keep the full charge.
         if (error instanceof ProviderRejected) rejected = true;
         else unknown = true;
+        // Said as our own limit, which names no one else. It starts again at midnight UTC.
+        if (error.dailyLimit) throw usedUp("everyone", new Date((Math.floor(Date.now() / 86_400_000) + 1) * 86_400_000).toISOString());
         throw new AiFailure(controller.signal.aborted ? "timeout" : "unusable");
       } finally {
         clearTimeout(timer);
