@@ -55,7 +55,7 @@ test("real local MongoDB: the voice says only what this server wrote for that pe
 
   await call("/notes/newNote", { method: "POST", body: { title: "Shed", content: "The paper kite is in the blue box." }, cookie: a.cookie });
   const reply = (await call("/ai/ask", { method: "POST", body: { question: "Where is the paper kite?" }, cookie: a.cookie })).body;
-  assert.deepEqual(reply.speech.map(part => part.text), ["The paper kite is in the blue box.", "Yeah, that's from your note, Shed."]);
+  assert.deepEqual(reply.speech.map(part => part.text), ["The paper kite is in the blue box."]);
   const [fact] = reply.speech;
 
   const first = await speak(a, fact);
