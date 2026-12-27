@@ -13,6 +13,20 @@ const origin = "http://localhost:3000";
 // Every note test runs once per place; see controllers/note-store.js.
 export const PLACES = [["notes inside the user document", 1], ["notes collection", 2]];
 
+// The longest of the short limit windows. The shorter ones, and the days, also start where it does.
+const LIMIT_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Limits count in windows cut by the wall clock, so counts start again if a test runs across a
+ * boundary. This moves the test's clock to the start of a window; time still passes as usual.
+ * Call it before the app is made, because each limiter keeps the clock it was made with.
+ */
+export function startAtNewLimitWindow(t) {
+  const realNow = Date.now;
+  const ahead = LIMIT_WINDOW_MS - (realNow() % LIMIT_WINDOW_MS);
+  t.mock.method(Date, "now", () => realNow() + ahead);
+}
+
 // Transactions need a replica set; this one lives in memory and is thrown away.
 export async function startDatabase(t, dbName = "notes_synthetic") {
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
