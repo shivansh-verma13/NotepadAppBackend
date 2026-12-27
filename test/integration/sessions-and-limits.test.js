@@ -9,12 +9,13 @@ import { readConfig } from "../../utils/config.js";
 import { createRateLimit } from "../../utils/rate-limit.js";
 import { UserModel } from "../../models/user.js";
 import { connectToDatabase, disconnectFromDatabase } from "../../db/connections.js";
-import { PLACES, startDatabase } from "./helpers.js";
+import { PLACES, startAtNewLimitWindow, startDatabase } from "./helpers.js";
 
 const origin = "http://localhost:3000";
 
 for (const [where, place] of PLACES) test(`real local MongoDB: session revocation, password rules and limits shared between servers (${where})`, { timeout: 180000 }, async t => {
   const mongoUri = await startDatabase(t);
+  startAtNewLimitWindow(t);
   const secret = () => randomBytes(32).toString("hex");
   process.env.JWT_SECRET = secret();
   const settings = readConfig({ NODE_ENV: "test", MONGODB_URL: mongoUri, JWT_SECRET: process.env.JWT_SECRET, COOKIE_SECRET: secret(), FRONTEND_ORIGINS: origin });

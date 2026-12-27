@@ -35,6 +35,26 @@ test("a place without the check comes back once, when the reply or only its conn
   last.res.emit("close");
 });
 
+test("while the places are taken, a token goes through the gate only to be checked", async () => {
+  let asked = 0;
+  const turnstile = createTurnstile({ secret: "s", limitSecret: "l", origins: ["https://notes.example"],
+    fetchRequest: async () => { asked++; return Response.json({ success: false, "error-codes": ["invalid-input-response"] }); },
+    store: async () => ({ async updateOne() { return { matchedCount: 1 }; }, async findOne() { return { count: 1 }; } }) });
+  const visit = body => {
+    const req = { notesClientIP: "192.0.2.1", socket: new EventEmitter(), body, app: { locals: { turnstile } } };
+    const res = Object.assign(new EventEmitter(), { locals: {}, status() { return this; }, json() { return this; } });
+    let passed = false;
+    signInGate(req, res, () => { passed = true; });
+    return { req, res, passed };
+  };
+  const waiting = Array.from({ length: UNCHECKED_AT_ONCE }, () => visit({}));
+  const { req, res, passed } = visit({ turnstileToken: "junk" });
+  assert.deepEqual([passed, res.locals.crowded], [true, true]);
+  const attempt = await turnstile.loginAttempt(req, "somebody", "junk", res.locals);
+  assert.deepEqual([attempt.refused.body.status, asked], ["turnstile-failed", 1]);
+  for (const other of waiting) other.res.emit("close");
+});
+
 test("a request can be taken off this server's count and the shared one", async () => {
   const rows = new Map();
   const collection = { async updateOne({ _id }, { $inc }) {

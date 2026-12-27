@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { UserModel } from "../../models/user.js";
 import { checkPassword, hashPassword } from "../../utils/password.js";
-import { startWorld } from "./helpers.js";
+import { startAtNewLimitWindow, startWorld } from "./helpers.js";
 
 const password = "a made-up password";
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // A server behind its proxy, so that each request can come from its own made-up address.
 async function world(t) {
+  startAtNewLimitWindow(t);
   const proxySecret = randomBytes(32).toString("hex");
   const { start } = await startWorld(t, 2, { proxySecret, turnstileSecret: "made-up-secret" });
   const service = { calls: 0, down: false };
@@ -47,6 +48,8 @@ test("under a flood from many addresses, people who pass the check still get in"
   // A quiet server asks nobody for anything.
   assert.equal((await signIn("192.0.2.1", "real")).status, 200);
   assert.equal(service.calls, 0);
+  // This address fails often enough to need the check however quiet the server is.
+  for (let i = 0; i < 10; i++) assert.equal((await signIn("192.0.2.60", `early-${i}`, "wrong password")).status, 401);
 
   let flooding = true;
   const replies = {};
@@ -57,20 +60,24 @@ test("under a flood from many addresses, people who pass the check still get in"
       replies[key] = (replies[key] ?? 0) + 1;
     }
   });
-  await pause(500);
-  for (let i = 0; i < 8; i++) {
-    const address = `192.0.2.${10 + i}`;
-    const first = await signIn(address, "real");
-    // Usually asked for the check; now and then there is an unchecked place free.
-    if (first.status !== 200) assert.deepEqual([first.status, first.body.status], [403, "turnstile-required"]);
-    const started = Date.now();
-    assert.equal((await signIn(address, "real", password, token())).status, 200);
-    assert.ok(Date.now() - started < 5000);
+  // The flood stops even when an assertion fails, so nothing runs on after the test.
+  try {
+    await pause(500);
+    for (let i = 0; i < 8; i++) {
+      const address = `192.0.2.${10 + i}`;
+      const first = await signIn(address, "real");
+      // Usually asked for the check; now and then there is an unchecked place free.
+      if (first.status !== 200) assert.deepEqual([first.status, first.body.status], [403, "turnstile-required"]);
+      const started = Date.now();
+      assert.equal((await signIn(address, "real", password, token())).status, 200);
+      assert.ok(Date.now() - started < 5000);
+    }
+    // A made-up token gets nowhere.
+    assert.equal((await signIn("192.0.2.60", "real", password, "junk")).body.status, "turnstile-failed");
+  } finally {
+    flooding = false;
+    await Promise.all(flood);
   }
-  // A made-up token gets nowhere.
-  assert.equal((await signIn("192.0.2.60", "real", password, "junk")).body.status, "turnstile-failed");
-  flooding = false;
-  await Promise.all(flood);
   assert.ok(replies.compared > 0 && replies["turnstile-required"] > replies.compared, JSON.stringify(replies));
   assert.deepEqual(Object.keys(replies).sort(), ["compared", "turnstile-required"]);
 
