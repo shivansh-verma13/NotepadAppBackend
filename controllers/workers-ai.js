@@ -17,7 +17,20 @@ export const SPEECH_NEURONS_PER_MINUTE = 46.63;
 
 // The processor refused the request, so it did no work and there is nothing to pay.
 export class ProviderRejected extends Error {
-  constructor() { super("Processing rejected"); }
+  constructor({ dailyLimit = false } = {}) {
+    super("Processing rejected");
+    // The account's free use for the day is gone, so trying again today will not help.
+    this.dailyLimit = dailyLimit;
+  }
+}
+
+// A 429 also means "too busy just now", so the error inside says which it is.
+async function outOfDailyUse(response) {
+  if (response.status !== 429 || !response.body) return false;
+  try {
+    const { errors } = await boundedJson(response);
+    return errors.some(error => error?.code === 3036 || error?.code === 4006 || /daily free allocation/i.test(error?.message));
+  } catch { return false; }
 }
 
 export function neuronsFor(model, usage) {
@@ -81,8 +94,10 @@ export function createWorkersAI({ account, token, fetchRequest = fetch }) {
         body: JSON.stringify(buildRequest(model, request)),
       });
       if (!response.ok) {
-        await response.body?.cancel();
-        throw new ProviderRejected();
+        const dailyLimit = await outOfDailyUse(response);
+        // Reading it has already let go of the body when it was read.
+        if (!response.bodyUsed) await response.body?.cancel();
+        throw new ProviderRejected({ dailyLimit });
       }
       if (!response.body) throw new Error("Processing unavailable");
       const reply = parseReply(await boundedJson(response));
