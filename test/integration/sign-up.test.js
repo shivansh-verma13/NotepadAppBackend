@@ -4,9 +4,10 @@ import { UserModel } from "../../models/user.js";
 import { LooseEndMarkModel } from "../../models/loose-end-mark.js";
 import { deleteAccount } from "../../utils/account-data.js";
 import { createApp } from "../../app.js";
-import { PLACES, notesOf, seedNotes, startWorld } from "./helpers.js";
+import { PLACES, notesOf, seedNotes, startAtNewLimitWindow, startWorld } from "./helpers.js";
 
 for (const [where, place] of PLACES) test(`library character limit, account cap and account deletion (${where})`, { timeout: 180000 }, async t => {
+  startAtNewLimitWindow(t);
   const { start } = await startWorld(t, place, { maxLibraryChars: 100, maxAccounts: 3 });
   const { call, register } = await start();
   const a = await register("cap-a");
@@ -60,6 +61,7 @@ for (const [where, place] of PLACES) test(`library character limit, account cap 
 });
 
 test("Turnstile: sign-up, repeated failures for one username, and off without a secret", { timeout: 180000 }, async t => {
+  startAtNewLimitWindow(t);
   const { start, settings } = await startWorld(t);
   const used = new Set();
   const seen = [];
@@ -133,6 +135,7 @@ test("Turnstile: sign-up, repeated failures for one username, and off without a 
 });
 
 test("by default new accounts use the old place and each address gets five sign-ups a day", { timeout: 180000 }, async t => {
+  startAtNewLimitWindow(t);
   const { settings } = await startWorld(t);
   async function serve(extra) {
     const server = createApp({ ...settings, ...extra }).listen(0, "127.0.0.1");
