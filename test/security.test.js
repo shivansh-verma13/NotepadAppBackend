@@ -55,7 +55,8 @@ test("IPv6 is counted per /64 and IPv4-mapped addresses as IPv4", () => {
 test("a full in-process map defers to the shared store and refuses only without it", async () => {
   const secret = randomBytes(32).toString("hex");
   const { database } = memoryDatabase();
-  const options = { name: "full", secret, message: "Slow down", windows: [{ limit: 2 }], maxKeys: 1 };
+  // A fixed time, so that no window can end between these calls.
+  const options = { name: "full", secret, message: "Slow down", windows: [{ limit: 2 }], maxKeys: 1, now: () => Date.UTC(2030, 0, 1) };
   const shared = createRateLimit({ ...options, store: createRateLimitStore(database) });
   assert.equal(await status(shared, "192.0.2.1"), 200);
   assert.equal(await status(shared, "192.0.2.2"), 200);

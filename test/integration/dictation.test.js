@@ -4,9 +4,10 @@ import { request } from "node:http";
 import { UserModel } from "../../models/user.js";
 import { DEFAULT_MODEL, ProviderRejected, SPEECH_MODEL } from "../../controllers/workers-ai.js";
 import { wav } from "../fixtures/wav.js";
-import { PLACES, startWorld } from "./helpers.js";
+import { PLACES, startAtNewLimitWindow, startWorld } from "./helpers.js";
 
 test("real local MongoDB: dictation consent, sound checks, limits, refunds and logs with a fake model", { timeout: 180000 }, async t => {
+  startAtNewLimitWindow(t);
   const { start } = await startWorld(t, PLACES[1][1]);
   const config = { enabled: true, audience: "all", dailyNeurons: 9000, textModel: DEFAULT_MODEL, visionModel: DEFAULT_MODEL, askStyle: "checked" };
   const seen = [];

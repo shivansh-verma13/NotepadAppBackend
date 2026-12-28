@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { UserModel } from "../../models/user.js";
 import { DEFAULT_MODEL } from "../../controllers/workers-ai.js";
 import { PHRASES_VERSION } from "../../routes/voiceRoutes.js";
-import { startWorld } from "./helpers.js";
+import { startAtNewLimitWindow, startWorld } from "./helpers.js";
 
 test("real local MongoDB: the voice says only what this server wrote for that person, within limits (fake voice provider)", { timeout: 180000 }, async t => {
+  startAtNewLimitWindow(t);
   const { start } = await startWorld(t, 2);
   const config = { enabled: true, audience: "all", dailyNeurons: 9000, textModel: DEFAULT_MODEL, visionModel: DEFAULT_MODEL, askStyle: "checked" };
   const adapter = { async run(input) {
